@@ -4,6 +4,9 @@ export class RaceAudio {
   private engineSubOsc: OscillatorNode | null = null;
   private engineGain: GainNode | null = null;
   private engineFilter: BiquadFilterNode | null = null;
+  private skidSource: AudioBufferSourceNode | null = null;
+  private skidGain: GainNode | null = null;
+  private skidFilter: BiquadFilterNode | null = null;
   private muted = false;
   private unlocked = false;
 
@@ -13,9 +16,14 @@ export class RaceAudio {
 
   public setMuted(muted: boolean): void {
     this.muted = muted;
-    if (this.engineGain && this.ctx) {
+    if (this.ctx) {
       const now = this.ctx.currentTime;
-      this.engineGain.gain.setTargetAtTime(muted ? 0 : 0.04, now, 0.05);
+      if (this.engineGain) {
+        this.engineGain.gain.setTargetAtTime(muted ? 0 : 0.04, now, 0.05);
+      }
+      if (this.skidGain && muted) {
+        this.skidGain.gain.setTargetAtTime(0, now, 0.04);
+      }
     }
   }
 
@@ -64,15 +72,53 @@ export class RaceAudio {
 
       this.engineOsc.start();
       this.engineSubOsc.start();
+
+      // Procedural filtered noise for handbrake tire screech
+      const bufSize = this.ctx.sampleRate * 1.5;
+      const noiseBuf = this.ctx.createBuffer(1, bufSize, this.ctx.sampleRate);
+      const data = noiseBuf.getChannelData(0);
+      for (let i = 0; i < bufSize; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
+      this.skidSource = this.ctx.createBufferSource();
+      this.skidSource.buffer = noiseBuf;
+      this.skidSource.loop = true;
+
+      this.skidFilter = this.ctx.createBiquadFilter();
+      this.skidFilter.type = 'bandpass';
+      this.skidFilter.frequency.value = 1450;
+      this.skidFilter.Q.value = 4.2;
+
+      this.skidGain = this.ctx.createGain();
+      this.skidGain.gain.value = 0;
+
+      this.skidSource.connect(this.skidFilter);
+      this.skidFilter.connect(this.skidGain);
+      this.skidGain.connect(this.ctx.destination);
+      this.skidSource.start();
+
       this.unlocked = true;
     } catch {
       this.unlocked = false;
     }
   }
 
-  public updateEngine(speedRatio: number, throttle: boolean, drsActive: boolean, inPit: boolean, racing: boolean): void {
+  public updateEngine(
+    speedRatio: number,
+    throttle: boolean,
+    drsActive: boolean,
+    inPit: boolean,
+    racing: boolean,
+    pitchMult = 1.0,
+    filterBoost = 0,
+    wave: OscillatorType = 'sawtooth'
+  ): void {
     if (!this.ctx || !this.engineOsc || !this.engineSubOsc || !this.engineGain || !this.engineFilter) return;
     const now = this.ctx.currentTime;
+
+    if (this.engineOsc.type !== wave) {
+      this.engineOsc.type = wave;
+    }
 
     if (this.muted || !racing) {
       this.engineGain.gain.setTargetAtTime(0, now, 0.08);
@@ -80,21 +126,36 @@ export class RaceAudio {
     }
 
     if (inPit) {
-      this.engineOsc.frequency.setTargetAtTime(52, now, 0.08);
-      this.engineSubOsc.frequency.setTargetAtTime(104, now, 0.08);
+      this.engineOsc.frequency.setTargetAtTime(52 * pitchMult, now, 0.08);
+      this.engineSubOsc.frequency.setTargetAtTime(104 * pitchMult, now, 0.08);
       this.engineFilter.frequency.setTargetAtTime(220, now, 0.08);
       this.engineGain.gain.setTargetAtTime(0.018, now, 0.08);
       return;
     }
 
-    const clamped = Math.max(0, Math.min(1.25, speedRatio));
-    // Simulate realistic multi-gear pitch cadence
-    const gearFreq = 68 + clamped * 195 + (drsActive ? 28 : 0);
+    const clamped = Math.max(0, Math.min(1.35, speedRatio));
+    const gearFreq = (68 + clamped * 195 + (drsActive ? 28 : 0)) * pitchMult;
     this.engineOsc.frequency.setTargetAtTime(gearFreq, now, 0.05);
     this.engineSubOsc.frequency.setTargetAtTime(gearFreq * 1.98, now, 0.05);
-    this.engineFilter.frequency.setTargetAtTime(360 + clamped * 1450 + (throttle ? 420 : 0), now, 0.06);
-    const targetGain = throttle ? 0.052 + clamped * 0.025 : 0.024 + clamped * 0.015;
+    this.engineFilter.frequency.setTargetAtTime(
+      360 + filterBoost + clamped * 1450 + (throttle ? 420 : 0),
+      now,
+      0.06
+    );
+    const targetGain = throttle ? 0.05 + clamped * 0.024 : 0.022 + clamped * 0.014;
     this.engineGain.gain.setTargetAtTime(targetGain, now, 0.06);
+  }
+
+  public updateSkid(active: boolean, intensity: number): void {
+    if (!this.ctx || !this.skidGain || !this.skidFilter) return;
+    const now = this.ctx.currentTime;
+    if (this.muted || !active || intensity <= 0.08) {
+      this.skidGain.gain.setTargetAtTime(0, now, 0.05);
+      return;
+    }
+    const clamped = Math.min(1, intensity);
+    this.skidFilter.frequency.setTargetAtTime(1250 + clamped * 550, now, 0.04);
+    this.skidGain.gain.setTargetAtTime(0.035 + clamped * 0.05, now, 0.04);
   }
 
   public beep(freq: number, durationMs: number, type: OscillatorType = 'sine', volume = 0.07): void {
@@ -144,10 +205,16 @@ export class RaceAudio {
     });
   }
 
+  public playPurchase(): void {
+    this.beep(784, 80, 'triangle', 0.065);
+    window.setTimeout(() => this.beep(1046.5, 130, 'triangle', 0.07), 75);
+  }
+
   public dispose(): void {
     try {
       this.engineOsc?.stop();
       this.engineSubOsc?.stop();
+      this.skidSource?.stop();
       void this.ctx?.close();
     } catch {
       // Safe disposal
@@ -157,6 +224,9 @@ export class RaceAudio {
     this.engineSubOsc = null;
     this.engineGain = null;
     this.engineFilter = null;
+    this.skidSource = null;
+    this.skidGain = null;
+    this.skidFilter = null;
     this.unlocked = false;
   }
 }

@@ -8,7 +8,6 @@ import {
   Camera,
   ChevronDown,
   ChevronUp,
-  Code2,
   Map as MapIcon,
   Minus,
   Pencil,
@@ -22,16 +21,21 @@ import {
 } from 'lucide-react';
 import { GaragePanel } from './components/GaragePanel';
 import { Minimap } from './components/Minimap';
-import { PythonScriptModal } from './components/PythonScriptModal';
 import { TrackBuilderModal } from './components/TrackBuilderModal';
 import { F1GameEngine } from './game/engine';
 import {
+  CAR_CATALOG,
   DEFAULT_CUSTOM_WAYPOINTS,
   DEFAULT_LAPS,
   DEFAULT_TEAM_CONFIG,
   DIFFICULTY_CONFIGS,
+  ENGINE_CATALOG,
+  formatMoney,
+  getCarById,
   MAX_LAPS,
   MIN_LAPS,
+  RIVAL_CONFIGS,
+  STARTING_CASH,
   type Difficulty,
   type HudSnapshot,
   type TrackMeta,
@@ -60,10 +64,11 @@ const INITIAL_HUD: HudSnapshot = {
   trackMode: 'normal',
   team: { ...DEFAULT_TEAM_CONFIG },
   position: 1,
-  totalCars: 4,
+  totalCars: RIVAL_CONFIGS.length + 1,
   tyreWear: 100,
   drsAvailable: false,
   drsActive: false,
+  handbrakeActive: false,
   inPit: false,
   pitTimer: 0,
   pitHint: false,
@@ -79,6 +84,12 @@ const INITIAL_HUD: HudSnapshot = {
   minimapCars: [],
   results: [],
   offTrack: false,
+  cash: STARTING_CASH,
+  ownedCarIds: [CAR_CATALOG[0].id],
+  ownedEngineIds: [ENGINE_CATALOG[0].id],
+  equippedCarId: CAR_CATALOG[0].id,
+  equippedEngineId: ENGINE_CATALOG[0].id,
+  lastPayout: null,
 };
 
 const RADIO_BORDER: Record<HudSnapshot['radioAccent'], string> = {
@@ -96,7 +107,6 @@ export default function App() {
   const [trackOutline, setTrackOutline] = useState<{ x: number; z: number }[]>([]);
   const [trackMeta, setTrackMeta] = useState<TrackMeta | null>(null);
   const [dockOpen, setDockOpen] = useState(true);
-  const [pythonModalOpen, setPythonModalOpen] = useState(false);
   const [trackBuilderOpen, setTrackBuilderOpen] = useState(false);
   const [customDraftPoints, setCustomDraftPoints] = useState<TrackWaypoint[]>(DEFAULT_CUSTOM_WAYPOINTS);
   const [webglError, setWebglError] = useState(false);
@@ -165,17 +175,9 @@ export default function App() {
           <h1 className="font-display text-2xl font-bold text-white mb-2">
             WebGL Unavailable
           </h1>
-          <p className="text-sm text-slate-400 max-w-md mb-5">
-            This browser environment cannot initialize a 3D WebGL viewport. You can still download the repaired Python Tkinter script below.
+          <p className="text-sm text-slate-400 max-w-md">
+            This browser cannot initialize a 3D WebGL viewport. Try enabling hardware acceleration or opening in a modern desktop browser.
           </p>
-          <button
-            type="button"
-            onClick={() => setPythonModalOpen(true)}
-            className="flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-[#e10600] hover:bg-[#c20500] rounded-lg transition-colors"
-          >
-            <Code2 className="w-4 h-4" />
-            Open Fixed f1_pure_python.py
-          </button>
         </div>
       )}
 
@@ -194,8 +196,11 @@ export default function App() {
               P{hud.position}/{hud.totalCars}
             </span>
           </div>
-          <div className="text-[10px] font-mono-num text-slate-400 mb-1">
-            #{hud.team.number} · {DIFFICULTY_CONFIGS[hud.difficulty].label} · {hud.trackMode === 'custom' ? 'Own' : 'Normal'}
+          <div className="flex items-center justify-between text-[10px] font-mono-num text-slate-400 mb-1">
+            <span>
+              #{hud.team.number} · {DIFFICULTY_CONFIGS[hud.difficulty].label} · {hud.trackMode === 'custom' ? 'Own' : 'Normal'}
+            </span>
+            <span className="font-bold text-emerald-400">{formatMoney(hud.cash)}</span>
           </div>
 
           <div className="flex items-baseline justify-between gap-2 my-1">
@@ -260,6 +265,19 @@ export default function App() {
                 {hud.drsActive ? 'Open' : hud.drsAvailable ? 'Ready [E]' : 'Locked'}
               </span>
             </div>
+
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-slate-400 truncate pr-2">Car</span>
+              <span className="font-mono-num text-slate-200 truncate">
+                {getCarById(hud.equippedCarId).name}
+              </span>
+            </div>
+
+            {hud.handbrakeActive && (
+              <div className="text-[10px] font-mono-num font-bold text-amber-300 text-right">
+                HANDBRAKE [SPACE]
+              </div>
+            )}
 
             {hud.phase === 'racing' && (
               <div className="flex items-center justify-between pt-1 border-t border-white/10 text-[11px]">
@@ -330,15 +348,22 @@ export default function App() {
         </div>
       )}
 
-      {/* Garage Panel (live 3D preview on the pit box & crew) */}
+      {/* Garage & Dealership Panel (live 3D preview on the pit box & crew) */}
       {!webglError && hud.phase === 'garage' && (
         <GaragePanel
           team={hud.team}
           difficulty={hud.difficulty}
           totalLaps={hud.totalLaps}
+          cash={hud.cash}
+          ownedCarIds={hud.ownedCarIds}
+          ownedEngineIds={hud.ownedEngineIds}
+          equippedCarId={hud.equippedCarId}
+          equippedEngineId={hud.equippedEngineId}
           onTeamChange={(t) => engineRef.current?.setTeamConfig(t)}
           onDifficultyChange={(d) => engineRef.current?.setDifficulty(d)}
           onLapsChange={(l) => engineRef.current?.setTotalLaps(l)}
+          onSelectCar={(id) => engineRef.current?.buyOrEquipCar(id)}
+          onSelectEngine={(id) => engineRef.current?.buyOrEquipEngine(id)}
           onClose={() => engineRef.current?.closeGarage()}
           onStartRace={() => engineRef.current?.startRace()}
         />
@@ -348,12 +373,12 @@ export default function App() {
       {!webglError && hud.phase === 'ready' && (
         <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center p-4">
           <div className="pointer-events-auto flex flex-col w-full max-w-[440px] bg-[#0b0e13]/88 border border-white/14 rounded-2xl px-6 py-5 shadow-2xl">
-            <div className="text-center mb-4">
+            <div className="text-center mb-3.5">
               <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-white">
                 Apex GP 3D
               </h1>
               <p className="text-xs text-slate-300 mt-1">
-                5 start lights · DRS straight · Pit crew · AI rivals
+                {CAR_CATALOG.length} cars · 6 engines · <span className="text-emerald-400 font-mono-num font-bold">{formatMoney(hud.cash)}</span> · {RIVAL_CONFIGS.length} rivals
               </p>
             </div>
 
@@ -438,7 +463,7 @@ export default function App() {
                     className="w-2.5 h-2.5 rounded-sm border border-white/40"
                     style={{ backgroundColor: hud.team.primaryColor }}
                   />
-                  Garage
+                  Shop / Garage
                 </button>
               </div>
 
@@ -521,23 +546,17 @@ export default function App() {
                 <Play className="w-4 h-4 fill-current" />
                 Start Race
               </button>
-              <button
-                type="button"
-                onClick={() => setPythonModalOpen(true)}
-                className="flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium text-slate-200 bg-white/10 hover:bg-white/15 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Code2 className="w-4 h-4" />
-                Fixed .py
-              </button>
             </div>
-            <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 mt-3.5 text-[11px] text-slate-400 font-mono-num">
-              <span>W/S Throttle &amp; Brake</span>
+            <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 mt-3.5 text-[11px] text-slate-400 font-mono-num">
+              <span>W/S Throttle</span>
               <span aria-hidden="true">·</span>
               <span>A/D Steer</span>
               <span aria-hidden="true">·</span>
+              <span>Space Handbrake</span>
+              <span aria-hidden="true">·</span>
               <span>E DRS</span>
               <span aria-hidden="true">·</span>
-              <span>C Camera</span>
+              <span>C Cam</span>
             </div>
           </div>
         </div>
@@ -565,7 +584,31 @@ export default function App() {
               </div>
             </div>
 
-            <div className="divide-y divide-white/10 border-y border-white/10 mb-5">
+            {hud.lastPayout && (
+              <div className="mb-4 px-4 py-3 rounded-xl bg-emerald-500/12 border border-emerald-400/35">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-emerald-200">
+                    {hud.lastPayout.position === 1 ? 'Victory Prize Money' : 'Race Prize Money'}
+                  </span>
+                  <span className="font-mono-num text-lg font-extrabold text-emerald-400">
+                    +{formatMoney(hud.lastPayout.totalEarned)}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-x-2 mt-1 text-[10px] font-mono-num text-slate-300">
+                  <span>
+                    Base {formatMoney(hud.lastPayout.baseReward)}
+                    {hud.lastPayout.winBonus > 0 ? ` · Win +${formatMoney(hud.lastPayout.winBonus)}` : ''}
+                    {hud.lastPayout.lapBonus > 0 ? ` · Laps +${formatMoney(hud.lastPayout.lapBonus)}` : ''}
+                    {` · ${hud.lastPayout.difficultyMult}x`}
+                  </span>
+                  <span className="text-white font-semibold">
+                    Bal {formatMoney(hud.lastPayout.newBalance)}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            <div className="divide-y divide-white/10 border-y border-white/10 mb-5 max-h-48 overflow-y-auto">
               {hud.results.map((entry) => (
                 <div
                   key={entry.name}
@@ -613,14 +656,6 @@ export default function App() {
                 <Wrench className="w-4 h-4" />
                 Garage
               </button>
-              <button
-                type="button"
-                onClick={() => setPythonModalOpen(true)}
-                className="flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium text-slate-200 bg-white/10 hover:bg-white/15 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Code2 className="w-4 h-4" />
-                .py
-              </button>
             </div>
           </div>
         </div>
@@ -650,6 +685,15 @@ export default function App() {
             </button>
           </div>
           <div className="pointer-events-auto flex items-center gap-2">
+            <button
+              type="button"
+              onPointerDown={() => engineRef.current?.setTouchControl('handbrake', true)}
+              onPointerUp={() => engineRef.current?.setTouchControl('handbrake', false)}
+              onPointerLeave={() => engineRef.current?.setTouchControl('handbrake', false)}
+              className="px-3 h-12 rounded-xl bg-[#2a220a]/85 border border-amber-400/45 text-amber-200 text-xs font-semibold active:bg-amber-500/30"
+            >
+              HB
+            </button>
             <button
               type="button"
               onPointerDown={() => engineRef.current?.setTouchControl('brake', true)}
@@ -750,7 +794,7 @@ export default function App() {
               }`}
             >
               <Wrench className="w-3.5 h-3.5" />
-              Garage
+              Shop
             </button>
 
             <button
@@ -773,27 +817,15 @@ export default function App() {
               Build
             </button>
 
-            <div className="hidden md:block w-px h-5 bg-white/12 mx-0.5 shrink-0" />
-
-            <button
-              type="button"
-              onClick={() => setPythonModalOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-amber-200 bg-amber-500/12 hover:bg-amber-500/20 border border-amber-400/25 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Code2 className="w-3.5 h-3.5" />
-              Fixed .py
-            </button>
+            <div className="hidden lg:block w-px h-5 bg-white/12 mx-0.5 shrink-0" />
 
             <span className="hidden lg:inline text-[11px] text-slate-400 font-mono-num whitespace-nowrap pl-1">
-              W/Up · S/Down · A/D · E DRS · C Cam
+              W/S · A/D · Space HB · E DRS · C Cam
             </span>
           </div>
           )}
         </div>
       )}
-
-      {/* Fixed Python Script Modal */}
-      <PythonScriptModal open={pythonModalOpen} onClose={() => setPythonModalOpen(false)} />
 
       {/* Own Track Builder Modal */}
       <TrackBuilderModal

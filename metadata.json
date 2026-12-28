@@ -1,0 +1,6 @@
+{
+  "name": "Apex GP 3D",
+  "description": "Interactive 3D Formula 1 racing game with 5-light start sequence, DRS rear wing, tyre degradation, pit stops, AI rivals, and race engineer radio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

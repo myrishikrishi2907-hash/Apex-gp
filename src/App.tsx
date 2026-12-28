@@ -1,0 +1,811 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { useEffect, useRef, useState } from 'react';
+import {
+  Camera,
+  ChevronDown,
+  ChevronUp,
+  Code2,
+  Map as MapIcon,
+  Minus,
+  Pencil,
+  Play,
+  Plus,
+  RotateCcw,
+  Volume2,
+  VolumeX,
+  Wind,
+  Wrench,
+} from 'lucide-react';
+import { GaragePanel } from './components/GaragePanel';
+import { Minimap } from './components/Minimap';
+import { PythonScriptModal } from './components/PythonScriptModal';
+import { TrackBuilderModal } from './components/TrackBuilderModal';
+import { F1GameEngine } from './game/engine';
+import {
+  DEFAULT_CUSTOM_WAYPOINTS,
+  DEFAULT_LAPS,
+  DEFAULT_TEAM_CONFIG,
+  DIFFICULTY_CONFIGS,
+  MAX_LAPS,
+  MIN_LAPS,
+  type Difficulty,
+  type HudSnapshot,
+  type TrackMeta,
+  type TrackMode,
+  type TrackWaypoint,
+} from './game/types';
+
+const DIFFICULTY_LIST: Difficulty[] = ['rookie', 'pro', 'legend'];
+
+function formatRaceTime(ms: number): string {
+  const clamped = Math.max(0, ms);
+  const mins = Math.floor(clamped / 60000);
+  const secs = Math.floor((clamped % 60000) / 1000);
+  const tenths = Math.floor((clamped % 1000) / 10);
+  return `${mins}:${String(secs).padStart(2, '0')}.${String(tenths).padStart(2, '0')}`;
+}
+
+const INITIAL_HUD: HudSnapshot = {
+  phase: 'ready',
+  speedKmh: 0,
+  gear: 1,
+  rpmRatio: 0,
+  lap: 1,
+  totalLaps: DEFAULT_LAPS,
+  difficulty: 'pro',
+  trackMode: 'normal',
+  team: { ...DEFAULT_TEAM_CONFIG },
+  position: 1,
+  totalCars: 4,
+  tyreWear: 100,
+  drsAvailable: false,
+  drsActive: false,
+  inPit: false,
+  pitTimer: 0,
+  pitHint: false,
+  pitCrewActive: false,
+  lightsLit: 0,
+  radioMsg: 'Configure your race or press Start Race.',
+  radioAccent: 'gold',
+  lapTimeMs: 0,
+  bestLapMs: null,
+  totalRaceMs: 0,
+  cameraMode: 'chase',
+  muted: false,
+  minimapCars: [],
+  results: [],
+  offTrack: false,
+};
+
+const RADIO_BORDER: Record<HudSnapshot['radioAccent'], string> = {
+  gold: 'border-amber-400/60 text-amber-300',
+  green: 'border-emerald-400/60 text-emerald-300',
+  red: 'border-red-500/70 text-red-300',
+  cyan: 'border-sky-400/60 text-sky-200',
+};
+
+export default function App() {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const engineRef = useRef<F1GameEngine | null>(null);
+
+  const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const [trackOutline, setTrackOutline] = useState<{ x: number; z: number }[]>([]);
+  const [trackMeta, setTrackMeta] = useState<TrackMeta | null>(null);
+  const [dockOpen, setDockOpen] = useState(true);
+  const [pythonModalOpen, setPythonModalOpen] = useState(false);
+  const [trackBuilderOpen, setTrackBuilderOpen] = useState(false);
+  const [customDraftPoints, setCustomDraftPoints] = useState<TrackWaypoint[]>(DEFAULT_CUSTOM_WAYPOINTS);
+  const [webglError, setWebglError] = useState(false);
+
+  const syncTrackVisuals = () => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    setTrackOutline(engine.getTrackOutline());
+    setTrackMeta(engine.getTrackMeta());
+  };
+
+  const handleSelectTrackMode = (mode: TrackMode) => {
+    engineRef.current?.setTrackMode(mode);
+    syncTrackVisuals();
+  };
+
+  const handleOpenTrackBuilder = () => {
+    const pts = engineRef.current?.getCustomTrackWaypoints() ?? DEFAULT_CUSTOM_WAYPOINTS;
+    setCustomDraftPoints(pts);
+    setTrackBuilderOpen(true);
+  };
+
+  const handleSaveCustomTrack = (points: TrackWaypoint[]) => {
+    engineRef.current?.setCustomTrackWaypoints(points);
+    syncTrackVisuals();
+    setTrackBuilderOpen(false);
+  };
+
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    let engine: F1GameEngine | null = null;
+    try {
+      engine = new F1GameEngine(
+        container,
+        (snapshot) => setHud(snapshot),
+        () => setWebglError(true)
+      );
+      engineRef.current = engine;
+      setTrackOutline(engine.getTrackOutline());
+      setTrackMeta(engine.getTrackMeta());
+    } catch {
+      setWebglError(true);
+    }
+
+    return () => {
+      engine?.dispose();
+      engineRef.current = null;
+    };
+  }, []);
+
+  const tyreColor =
+    hud.tyreWear > 50 ? 'bg-emerald-400' : hud.tyreWear > 30 ? 'bg-amber-400' : 'bg-red-500';
+  const tyreTextColor =
+    hud.tyreWear > 50 ? 'text-emerald-300' : hud.tyreWear > 30 ? 'text-amber-300' : 'text-red-400';
+
+  return (
+    <div className="relative w-screen h-screen overflow-hidden bg-[#0b0e13]">
+      {/* Dedicated isolated WebGL canvas mount */}
+      <div ref={mountRef} className="w-full h-full" />
+
+      {/* Fallback when WebGL is unavailable */}
+      {webglError && (
+        <div className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-[#0b0e13] text-center p-6">
+          <h1 className="font-display text-2xl font-bold text-white mb-2">
+            WebGL Unavailable
+          </h1>
+          <p className="text-sm text-slate-400 max-w-md mb-5">
+            This browser environment cannot initialize a 3D WebGL viewport. You can still download the repaired Python Tkinter script below.
+          </p>
+          <button
+            type="button"
+            onClick={() => setPythonModalOpen(true)}
+            className="flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-[#e10600] hover:bg-[#c20500] rounded-lg transition-colors"
+          >
+            <Code2 className="w-4 h-4" />
+            Open Fixed f1_pure_python.py
+          </button>
+        </div>
+      )}
+
+      {/* Top-Left Telemetry Readout */}
+      {!webglError && hud.phase !== 'garage' && (
+        <div className="pointer-events-none absolute top-4 left-4 z-10 w-[236px] bg-[#0d1016]/86 border border-white/12 rounded-xl p-3.5 shadow-lg">
+          <div className="flex items-center justify-between gap-2 mb-1">
+            <span className="flex items-center gap-1.5 font-display text-xs font-semibold tracking-wide text-slate-200 truncate">
+              <span
+                className="w-2.5 h-2.5 rounded-sm shrink-0"
+                style={{ backgroundColor: hud.team.primaryColor }}
+              />
+              <span className="truncate">{hud.team.name.trim() || 'Your Team'}</span>
+            </span>
+            <span className="font-mono-num text-xs font-bold text-white shrink-0">
+              P{hud.position}/{hud.totalCars}
+            </span>
+          </div>
+          <div className="text-[10px] font-mono-num text-slate-400 mb-1">
+            #{hud.team.number} · {DIFFICULTY_CONFIGS[hud.difficulty].label} · {hud.trackMode === 'custom' ? 'Own' : 'Normal'}
+          </div>
+
+          <div className="flex items-baseline justify-between gap-2 my-1">
+            {hud.inPit ? (
+              <div className="font-mono-num text-2xl font-bold text-amber-300">
+                PIT {hud.pitTimer.toFixed(1)}s
+              </div>
+            ) : (
+              <div className="flex items-baseline gap-1.5">
+                <span className="font-mono-num text-3xl font-bold text-white leading-none">
+                  {hud.speedKmh}
+                </span>
+                <span className="text-[11px] font-medium text-slate-400">KM/H</span>
+              </div>
+            )}
+            <span className="font-mono-num text-sm font-bold text-slate-200">
+              G{hud.gear < 0 ? 'R' : hud.gear}
+            </span>
+          </div>
+
+          {/* Minimal RPM bar */}
+          <div className="w-full h-1.5 bg-white/10 rounded-sm overflow-hidden mb-2.5">
+            <div
+              className="h-full transition-transform duration-75 origin-left"
+              style={{
+                transform: `scaleX(${Math.max(0.02, hud.rpmRatio)})`,
+                backgroundColor: hud.drsActive ? '#10b981' : hud.rpmRatio > 0.85 ? '#ef4444' : '#f8fafc',
+              }}
+            />
+          </div>
+
+          <div className="space-y-1.5 text-xs">
+            <div className="flex items-center justify-between text-slate-200">
+              <span className="text-slate-400">Lap</span>
+              <span className="font-mono-num font-bold">
+                {hud.lap} / {hud.totalLaps}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between">
+              <span className="text-slate-400">Soft Tyres</span>
+              <span className={`font-mono-num font-bold ${tyreTextColor}`}>{hud.tyreWear}%</span>
+            </div>
+            <div className="w-full h-1 bg-white/10 rounded-sm overflow-hidden">
+              <div
+                className={`h-full transition-transform duration-150 origin-left ${tyreColor}`}
+                style={{ transform: `scaleX(${Math.max(0, hud.tyreWear / 100)})` }}
+              />
+            </div>
+
+            <div className="flex items-center justify-between pt-0.5">
+              <span className="text-slate-400">DRS</span>
+              <span
+                className={`font-mono-num font-bold ${
+                  hud.drsActive
+                    ? 'text-emerald-400'
+                    : hud.drsAvailable
+                    ? 'text-emerald-300'
+                    : 'text-slate-500'
+                }`}
+              >
+                {hud.drsActive ? 'Open' : hud.drsAvailable ? 'Ready [E]' : 'Locked'}
+              </span>
+            </div>
+
+            {hud.phase === 'racing' && (
+              <div className="flex items-center justify-between pt-1 border-t border-white/10 text-[11px]">
+                <span className="text-slate-400">Lap Time</span>
+                <span className="font-mono-num text-white">{formatRaceTime(hud.lapTimeMs)}</span>
+              </div>
+            )}
+            {hud.bestLapMs !== null && (
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-slate-400">Best</span>
+                <span className="font-mono-num text-sky-300">{formatRaceTime(hud.bestLapMs)}</span>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Top-Center Engineer Radio & 5 Red Start Lights */}
+      {!webglError && (
+        <div className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 z-10 flex flex-col items-center gap-2.5 max-w-[92vw]">
+          <div
+            className={`px-4 py-2 bg-[#0d1016]/88 border rounded-lg shadow-lg text-center ${
+              RADIO_BORDER[hud.radioAccent]
+            }`}
+          >
+            <div className="text-xs font-medium tracking-wide whitespace-nowrap">
+              <span className="opacity-70 mr-2 font-mono-num">Radio</span>
+              <span className="text-white">{hud.radioMsg}</span>
+            </div>
+          </div>
+
+          {/* 5 Red Start Lights Gantry UI during launch */}
+          {hud.phase === 'lights' && (
+            <div className="flex items-center gap-3 px-5 py-3 bg-[#090b10]/94 border border-white/15 rounded-xl shadow-2xl">
+              {[0, 1, 2, 3, 4].map((idx) => {
+                const lit = idx < hud.lightsLit;
+                return (
+                  <div
+                    key={idx}
+                    className="w-8 h-8 rounded-full border-2 border-neutral-700 transition-colors duration-100"
+                    style={{
+                      backgroundColor: lit ? '#ff1a1a' : '#2a0808',
+                      boxShadow: lit ? '0 0 18px rgba(255, 26, 26, 0.85)' : 'none',
+                    }}
+                  />
+                );
+              })}
+            </div>
+          )}
+
+          {hud.offTrack && hud.phase === 'racing' && (
+            <div className="px-3 py-1 bg-[#1f120b]/90 border border-amber-500/50 rounded-md text-xs font-medium text-amber-300">
+              Off track — grass drag
+            </div>
+          )}
+          {hud.pitHint && !hud.offTrack && (
+            <div className="px-3 py-1 bg-[#1b1808]/90 border border-yellow-400/60 rounded-md text-xs font-medium text-yellow-300">
+              Slow down inside yellow box to pit
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Top-Right Minimap (hidden while Garage panel is open) */}
+      {!webglError && hud.phase !== 'garage' && trackOutline.length > 0 && (
+        <div className="pointer-events-none hidden sm:block absolute top-4 right-4 z-10">
+          <Minimap outline={trackOutline} meta={trackMeta} cars={hud.minimapCars} />
+        </div>
+      )}
+
+      {/* Garage Panel (live 3D preview on the pit box & crew) */}
+      {!webglError && hud.phase === 'garage' && (
+        <GaragePanel
+          team={hud.team}
+          difficulty={hud.difficulty}
+          totalLaps={hud.totalLaps}
+          onTeamChange={(t) => engineRef.current?.setTeamConfig(t)}
+          onDifficultyChange={(d) => engineRef.current?.setDifficulty(d)}
+          onLapsChange={(l) => engineRef.current?.setTotalLaps(l)}
+          onClose={() => engineRef.current?.closeGarage()}
+          onStartRace={() => engineRef.current?.startRace()}
+        />
+      )}
+
+      {/* Ready Start & Race Setup Overlay */}
+      {!webglError && hud.phase === 'ready' && (
+        <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center p-4">
+          <div className="pointer-events-auto flex flex-col w-full max-w-[440px] bg-[#0b0e13]/88 border border-white/14 rounded-2xl px-6 py-5 shadow-2xl">
+            <div className="text-center mb-4">
+              <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-white">
+                Apex GP 3D
+              </h1>
+              <p className="text-xs text-slate-300 mt-1">
+                5 start lights · DRS straight · Pit crew · AI rivals
+              </p>
+            </div>
+
+            <div className="space-y-3.5 mb-5">
+              {/* Track Mode Selector (Normal Track vs Own Track) */}
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-[11px] font-medium text-slate-300">Track</span>
+                  <span className="text-[11px] font-mono-num text-slate-400">
+                    {trackMeta ? `~${Math.round(trackMeta.lengthMeters)} m` : ''}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectTrackMode('normal')}
+                    className={`flex flex-col items-start px-3 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                      hud.trackMode === 'normal'
+                        ? 'bg-[#e10600]/20 border-[#e10600] text-white'
+                        : 'bg-black/45 border-white/12 text-slate-300 hover:text-white hover:bg-white/8'
+                    }`}
+                  >
+                    <span className="text-xs font-semibold">1. Normal Track</span>
+                    <span className="text-[10px] text-slate-400">Classic GP circuit</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (hud.trackMode === 'custom') {
+                        handleOpenTrackBuilder();
+                      } else {
+                        handleSelectTrackMode('custom');
+                      }
+                    }}
+                    className={`flex flex-col items-start px-3 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                      hud.trackMode === 'custom'
+                        ? 'bg-emerald-500/18 border-emerald-400 text-white'
+                        : 'bg-black/45 border-white/12 text-slate-300 hover:text-white hover:bg-white/8'
+                    }`}
+                  >
+                    <span className="text-xs font-semibold">2. Own Track</span>
+                    <span className="text-[10px] text-slate-400">
+                      {hud.trackMode === 'custom' ? 'Click to edit layout' : 'Make & race your own'}
+                    </span>
+                  </button>
+                </div>
+                {hud.trackMode === 'custom' && (
+                  <button
+                    type="button"
+                    onClick={handleOpenTrackBuilder}
+                    className="mt-1.5 w-full flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-emerald-300 bg-emerald-500/12 hover:bg-emerald-500/22 border border-emerald-400/35 rounded-lg transition-colors cursor-pointer"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    Edit Own Track Layout
+                  </button>
+                )}
+              </div>
+
+              {/* Team Name Quick Input */}
+              <div className="flex items-end gap-2">
+                <label className="flex-1 block">
+                  <span className="block text-[11px] font-medium text-slate-300 mb-1">
+                    Team Name
+                  </span>
+                  <input
+                    type="text"
+                    value={hud.team.name}
+                    maxLength={24}
+                    placeholder="Enter team name"
+                    onChange={(e) =>
+                      engineRef.current?.setTeamConfig({ ...hud.team, name: e.target.value })
+                    }
+                    className="w-full px-3 py-2 text-sm text-white bg-black/50 border border-white/15 rounded-lg focus:outline-none focus:border-white/50 placeholder:text-slate-500"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.openGarage()}
+                  className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-white/12 hover:bg-white/20 border border-white/15 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <span
+                    className="w-2.5 h-2.5 rounded-sm border border-white/40"
+                    style={{ backgroundColor: hud.team.primaryColor }}
+                  />
+                  Garage
+                </button>
+              </div>
+
+              {/* Difficulty Segmented Selector */}
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-[11px] font-medium text-slate-300">Difficulty</span>
+                  <span className="text-[11px] text-slate-400">
+                    {DIFFICULTY_CONFIGS[hud.difficulty].description}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1 p-1 bg-black/50 border border-white/12 rounded-lg">
+                  {DIFFICULTY_LIST.map((lvl) => {
+                    const active = hud.difficulty === lvl;
+                    return (
+                      <button
+                        key={lvl}
+                        type="button"
+                        onClick={() => engineRef.current?.setDifficulty(lvl)}
+                        className={`py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#e10600] text-white'
+                            : 'text-slate-400 hover:text-white hover:bg-white/8'
+                        }`}
+                      >
+                        {DIFFICULTY_CONFIGS[lvl].label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Number of Laps (1 to 10) */}
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-[11px] font-medium text-slate-300">Race Laps</span>
+                  <span className="font-mono-num text-xs font-bold text-white">
+                    {hud.totalLaps} {hud.totalLaps === 1 ? 'Lap' : 'Laps'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.setTotalLaps(hud.totalLaps - 1)}
+                    disabled={hud.totalLaps <= MIN_LAPS}
+                    aria-label="Decrease laps"
+                    className="p-1.5 bg-white/8 hover:bg-white/16 disabled:opacity-35 rounded-lg text-white cursor-pointer"
+                  >
+                    <Minus className="w-3.5 h-3.5" />
+                  </button>
+                  <input
+                    type="range"
+                    min={MIN_LAPS}
+                    max={MAX_LAPS}
+                    step={1}
+                    value={hud.totalLaps}
+                    onChange={(e) => engineRef.current?.setTotalLaps(Number(e.target.value))}
+                    className="flex-1 accent-[#e10600] cursor-pointer"
+                    aria-label="Race laps"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.setTotalLaps(hud.totalLaps + 1)}
+                    disabled={hud.totalLaps >= MAX_LAPS}
+                    aria-label="Increase laps"
+                    className="p-1.5 bg-white/8 hover:bg-white/16 disabled:opacity-35 rounded-lg text-white cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => engineRef.current?.startRace()}
+                className="flex-1 flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#e10600] hover:bg-[#c20500] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Play className="w-4 h-4 fill-current" />
+                Start Race
+              </button>
+              <button
+                type="button"
+                onClick={() => setPythonModalOpen(true)}
+                className="flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium text-slate-200 bg-white/10 hover:bg-white/15 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Code2 className="w-4 h-4" />
+                Fixed .py
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 mt-3.5 text-[11px] text-slate-400 font-mono-num">
+              <span>W/S Throttle &amp; Brake</span>
+              <span aria-hidden="true">·</span>
+              <span>A/D Steer</span>
+              <span aria-hidden="true">·</span>
+              <span>E DRS</span>
+              <span aria-hidden="true">·</span>
+              <span>C Camera</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Race Finish Checkered Flag Overlay */}
+      {!webglError && hud.phase === 'finished' && (
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/55 p-4">
+          <div className="w-full max-w-md bg-[#0e1118]/95 border border-white/15 rounded-2xl p-6 shadow-2xl">
+            <div className="text-center mb-4">
+              <div className="font-mono-num text-xs text-slate-400 mb-1">
+                Checkered Flag · {hud.totalLaps} {hud.totalLaps === 1 ? 'Lap' : 'Laps'} · {DIFFICULTY_CONFIGS[hud.difficulty].label} · {hud.trackMode === 'custom' ? 'Own Track' : 'Normal Track'}
+              </div>
+              <h2 className="font-display text-3xl font-extrabold text-white">
+                Finished P{hud.position}
+              </h2>
+              <div className="flex items-center justify-center gap-4 mt-2 text-xs font-mono-num text-slate-300">
+                <span>Race {formatRaceTime(hud.totalRaceMs)}</span>
+                {hud.bestLapMs !== null && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-sky-300">Best {formatRaceTime(hud.bestLapMs)}</span>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="divide-y divide-white/10 border-y border-white/10 mb-5">
+              {hud.results.map((entry) => (
+                <div
+                  key={entry.name}
+                  className={`flex items-center justify-between py-2.5 px-2 text-sm ${
+                    entry.isPlayer ? 'bg-white/6 font-semibold text-white' : 'text-slate-300'
+                  }`}
+                >
+                  <div className="flex items-center gap-3">
+                    <span className="font-mono-num w-6 text-slate-400">P{entry.position}</span>
+                    <span
+                      className="w-2.5 h-2.5 rounded-sm shrink-0"
+                      style={{ backgroundColor: entry.color }}
+                    />
+                    <span>{entry.name}</span>
+                  </div>
+                  <span className="text-xs font-mono-num text-slate-400">
+                    {entry.isPlayer ? 'You' : entry.finished ? 'Finished' : 'Running'}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => engineRef.current?.startRace()}
+                className="flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#e10600] hover:bg-[#c20500] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <RotateCcw className="w-4 h-4" />
+                Race Again
+              </button>
+              <button
+                type="button"
+                onClick={handleOpenTrackBuilder}
+                className="flex items-center gap-1.5 px-3.5 py-2.5 text-sm font-medium text-emerald-200 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <MapIcon className="w-4 h-4" />
+                Tracks
+              </button>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.openGarage()}
+                className="flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium text-slate-200 bg-white/10 hover:bg-white/15 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Wrench className="w-4 h-4" />
+                Garage
+              </button>
+              <button
+                type="button"
+                onClick={() => setPythonModalOpen(true)}
+                className="flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium text-slate-200 bg-white/10 hover:bg-white/15 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Code2 className="w-4 h-4" />
+                .py
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Touch Controls for mobile/tablet viewports during active racing */}
+      {!webglError && hud.phase === 'racing' && (
+        <div className="md:hidden pointer-events-none absolute bottom-20 inset-x-4 z-10 flex items-end justify-between">
+          <div className="pointer-events-auto flex items-center gap-2">
+            <button
+              type="button"
+              onPointerDown={() => engineRef.current?.setTouchControl('left', true)}
+              onPointerUp={() => engineRef.current?.setTouchControl('left', false)}
+              onPointerLeave={() => engineRef.current?.setTouchControl('left', false)}
+              className="w-12 h-12 rounded-xl bg-[#0d1016]/80 border border-white/15 text-white font-display font-bold active:bg-white/20"
+            >
+              L
+            </button>
+            <button
+              type="button"
+              onPointerDown={() => engineRef.current?.setTouchControl('right', true)}
+              onPointerUp={() => engineRef.current?.setTouchControl('right', false)}
+              onPointerLeave={() => engineRef.current?.setTouchControl('right', false)}
+              className="w-12 h-12 rounded-xl bg-[#0d1016]/80 border border-white/15 text-white font-display font-bold active:bg-white/20"
+            >
+              R
+            </button>
+          </div>
+          <div className="pointer-events-auto flex items-center gap-2">
+            <button
+              type="button"
+              onPointerDown={() => engineRef.current?.setTouchControl('brake', true)}
+              onPointerUp={() => engineRef.current?.setTouchControl('brake', false)}
+              onPointerLeave={() => engineRef.current?.setTouchControl('brake', false)}
+              className="px-4 h-12 rounded-xl bg-[#2a1010]/85 border border-red-400/40 text-red-200 text-xs font-semibold active:bg-red-500/30"
+            >
+              Brake
+            </button>
+            <button
+              type="button"
+              onPointerDown={() => engineRef.current?.setTouchControl('throttle', true)}
+              onPointerUp={() => engineRef.current?.setTouchControl('throttle', false)}
+              onPointerLeave={() => engineRef.current?.setTouchControl('throttle', false)}
+              className="px-4 h-12 rounded-xl bg-[#0c2618]/85 border border-emerald-400/40 text-emerald-200 text-xs font-semibold active:bg-emerald-500/30"
+            >
+              Gas
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Collapsible Unified Bottom Control Dock */}
+      {!webglError && (
+        <div
+          className="fixed bottom-7 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center"
+          style={{
+            maxWidth: 'min(920px, 95vw)',
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => setDockOpen((v) => !v)}
+            className={`flex items-center gap-1 px-3 py-1 text-[11px] font-medium text-slate-300 bg-[#0d1016]/90 border border-white/12 hover:text-white transition-colors whitespace-nowrap cursor-pointer ${
+              dockOpen ? 'border-b-0 rounded-t-lg' : 'rounded-lg'
+            }`}
+          >
+            {dockOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
+            {dockOpen ? 'Hide Controls' : 'Show Controls'}
+          </button>
+
+          {dockOpen && (
+          <div className="flex items-center gap-2 px-3 py-2 bg-[#0d1016]/90 border border-white/12 rounded-xl shadow-xl overflow-x-auto">
+            <button
+              type="button"
+              onClick={() => engineRef.current?.toggleDrs()}
+              disabled={hud.phase !== 'racing' || !hud.drsAvailable}
+              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                hud.drsActive
+                  ? 'bg-emerald-500 text-slate-950 font-semibold'
+                  : hud.drsAvailable
+                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/50 hover:bg-emerald-500/30'
+                  : 'bg-white/8 text-slate-300'
+              }`}
+            >
+              <Wind className="w-3.5 h-3.5" />
+              DRS [E]
+            </button>
+
+            <button
+              type="button"
+              onClick={() => engineRef.current?.toggleCamera()}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 bg-white/8 hover:bg-white/14 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              {hud.cameraMode === 'chase' ? 'Chase Cam' : 'T-Cam'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => engineRef.current?.toggleMute()}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 bg-white/8 hover:bg-white/14 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {hud.muted ? <VolumeX className="w-3.5 h-3.5 text-slate-400" /> : <Volume2 className="w-3.5 h-3.5" />}
+              {hud.muted ? 'Muted' : 'Audio'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => engineRef.current?.startRace()}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 bg-white/8 hover:bg-white/14 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Restart
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                hud.phase === 'garage'
+                  ? engineRef.current?.closeGarage()
+                  : engineRef.current?.openGarage()
+              }
+              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                hud.phase === 'garage'
+                  ? 'bg-sky-500 text-slate-950 font-semibold'
+                  : 'text-slate-200 bg-white/8 hover:bg-white/14'
+              }`}
+            >
+              <Wrench className="w-3.5 h-3.5" />
+              Garage
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                handleSelectTrackMode(hud.trackMode === 'normal' ? 'custom' : 'normal')
+              }
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 bg-white/8 hover:bg-white/14 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <MapIcon className="w-3.5 h-3.5" />
+              {hud.trackMode === 'custom' ? 'Own Track' : 'Normal'}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleOpenTrackBuilder}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-emerald-200 bg-emerald-500/12 hover:bg-emerald-500/22 border border-emerald-400/25 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              Build
+            </button>
+
+            <div className="hidden md:block w-px h-5 bg-white/12 mx-0.5 shrink-0" />
+
+            <button
+              type="button"
+              onClick={() => setPythonModalOpen(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-amber-200 bg-amber-500/12 hover:bg-amber-500/20 border border-amber-400/25 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Code2 className="w-3.5 h-3.5" />
+              Fixed .py
+            </button>
+
+            <span className="hidden lg:inline text-[11px] text-slate-400 font-mono-num whitespace-nowrap pl-1">
+              W/Up · S/Down · A/D · E DRS · C Cam
+            </span>
+          </div>
+          )}
+        </div>
+      )}
+
+      {/* Fixed Python Script Modal */}
+      <PythonScriptModal open={pythonModalOpen} onClose={() => setPythonModalOpen(false)} />
+
+      {/* Own Track Builder Modal */}
+      <TrackBuilderModal
+        open={trackBuilderOpen}
+        initialPoints={customDraftPoints}
+        onClose={() => setTrackBuilderOpen(false)}
+        onSave={handleSaveCustomTrack}
+      />
+      {/* Footer */}
+      <footer className="pointer-events-none fixed bottom-1.5 inset-x-0 z-20 text-center text-[11px] font-medium tracking-wide text-slate-300/85 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
+        made by Rishankh .c
+      </footer>
+    </div>
+  );
+}

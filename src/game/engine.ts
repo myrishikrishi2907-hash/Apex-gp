@@ -12,36 +12,45 @@ import {
 } from './models';
 import { createContactShadowTexture } from './textures';
 import {
+  ACCESSORY_CATALOG,
   calculateRacePayout,
   CAR_CATALOG,
   clampLaps,
   DEFAULT_CUSTOM_WAYPOINTS,
+  DEFAULT_EQUIPPED_ACCESSORIES,
   DEFAULT_LAPS,
   DEFAULT_TEAM_CONFIG,
   DIFFICULTY_CONFIGS,
   ENGINE_CATALOG,
   formatMoney,
+  getAccessoryById,
   getCarById,
   getCombinedCarStats,
   getEngineById,
+  getTyreById,
   MIN_CUSTOM_WAYPOINTS,
   PIT_MAX_ENTRY_SPEED,
   PIT_TRIGGER_RADIUS,
   PLAYER_CONFIG,
+  QUALIFYING_DURATION_MS,
   RIVAL_CONFIGS,
   ROAD_HALF_WIDTH,
   STARTING_CASH,
   TRACK_WAYPOINTS,
+  TYRE_CATALOG,
+  type AccessorySlot,
   type CameraMode,
   type Difficulty,
   type GamePhase,
   type HudSnapshot,
+  type QualifyingEntry,
   type RacePayoutBreakdown,
   type RaceResultEntry,
   type TeamConfig,
   type TrackMeta,
   type TrackMode,
   type TrackWaypoint,
+  type TyreId,
 } from './types';
 
 const BEST_LAP_STORAGE_KEY = 'apex_gp_3d_best_lap_ms';
@@ -71,7 +80,25 @@ interface RivalRuntime {
   sectorPassed: boolean;
   finished: boolean;
   finishOrder: number;
+  pitLaps: number[];
+  pittedLaps: number[];
+  inPit: boolean;
+  pitTimer: number;
+  qualiLapMs: number;
   rig: F1CarRig;
+}
+
+function scheduleRivalPitLaps(totalLaps: number, rivalIdx: number): number[] {
+  if (totalLaps <= 1) return [];
+  if (totalLaps === 2) return rivalIdx % 2 === 0 ? [2] : [];
+  if (totalLaps === 3) return rivalIdx % 2 === 0 ? [2] : [3];
+  if (totalLaps === 4) return rivalIdx % 2 === 0 ? [2] : [3];
+  if (totalLaps === 5) return rivalIdx % 3 === 0 ? [2, 4] : rivalIdx % 3 === 1 ? [3] : [2, 5];
+  if (totalLaps === 6) return rivalIdx % 2 === 0 ? [2, 5] : [3, 5];
+  if (totalLaps === 7) return rivalIdx % 3 === 0 ? [2, 5] : rivalIdx % 3 === 1 ? [3, 6] : [3, 5];
+  const base = rivalIdx % 3 === 0 ? [3, 6] : rivalIdx % 3 === 1 ? [4, 7] : [3, 7];
+  if (totalLaps >= 10 && rivalIdx % 2 === 0) return [...base, 9];
+  return base;
 }
 
 function detectSoftwareGl(): boolean {
@@ -153,6 +180,17 @@ export class F1GameEngine {
   private ownedEngineIds: string[] = [ENGINE_CATALOG[0].id];
   private equippedCarId = CAR_CATALOG[0].id;
   private equippedEngineId = ENGINE_CATALOG[0].id;
+  private ownedTyreIds: TyreId[] = ['soft'];
+  private activeTyreId: TyreId = 'soft';
+  private ownedAccessoryIds: string[] = ['aero-1', 'brakes-1', 'ers-1'];
+  private equippedAccessoryIds: Record<AccessorySlot, string> = { ...DEFAULT_EQUIPPED_ACCESSORIES };
+  private qualifyingTimeLeftMs = QUALIFYING_DURATION_MS;
+  private qualifyingBestMs: number | null = null;
+  private qualifyingTargetMs = 0;
+  private qualifyingResults: QualifyingEntry[] = [];
+  private startingGridOrder: string[] = [];
+  private pitStopMenuOpen = false;
+  private rivalPitRadioCooldown = 0;
   private lastPayout: RacePayoutBreakdown | null = null;
   private pitCrewActive = false;
   private sectorPassed = false;
@@ -238,6 +276,10 @@ export class F1GameEngine {
           ownedEngineIds?: string[];
           equippedCarId?: string;
           equippedEngineId?: string;
+          ownedTyreIds?: TyreId[];
+          activeTyreId?: TyreId;
+          ownedAccessoryIds?: string[];
+          equippedAccessoryIds?: Partial<Record<AccessorySlot, string>>;
         };
         if (typeof parsed.cash === 'number' && Number.isFinite(parsed.cash) && parsed.cash >= 0) {
           this.cash = Math.round(parsed.cash);
@@ -259,6 +301,38 @@ export class F1GameEngine {
         }
         if (typeof parsed.equippedEngineId === 'string' && this.ownedEngineIds.includes(parsed.equippedEngineId)) {
           this.equippedEngineId = parsed.equippedEngineId;
+        }
+        if (Array.isArray(parsed.ownedTyreIds) && parsed.ownedTyreIds.length > 0) {
+          const validTyres = parsed.ownedTyreIds.filter((id) =>
+            TYRE_CATALOG.some((t) => t.id === id)
+          );
+          if (validTyres.length > 0) {
+            this.ownedTyreIds = Array.from(new Set<TyreId>(['soft', ...validTyres]));
+          }
+        }
+        if (parsed.activeTyreId && this.ownedTyreIds.includes(parsed.activeTyreId)) {
+          this.activeTyreId = parsed.activeTyreId;
+        }
+        if (Array.isArray(parsed.ownedAccessoryIds) && parsed.ownedAccessoryIds.length > 0) {
+          const validAcc = parsed.ownedAccessoryIds.filter((id) =>
+            ACCESSORY_CATALOG.some((a) => a.id === id)
+          );
+          if (validAcc.length > 0) {
+            this.ownedAccessoryIds = Array.from(
+              new Set(['aero-1', 'brakes-1', 'ers-1', ...validAcc])
+            );
+          }
+        }
+        if (parsed.equippedAccessoryIds) {
+          (['aero', 'brakes', 'ers'] as AccessorySlot[]).forEach((slot) => {
+            const candidate = parsed.equippedAccessoryIds?.[slot];
+            if (candidate && this.ownedAccessoryIds.includes(candidate)) {
+              const spec = getAccessoryById(candidate);
+              if (spec && spec.slot === slot) {
+                this.equippedAccessoryIds[slot] = candidate;
+              }
+            }
+          });
         }
       }
     } catch {
@@ -372,6 +446,11 @@ export class F1GameEngine {
         sectorPassed: false,
         finished: false,
         finishOrder: 99,
+        pitLaps: [],
+        pittedLaps: [],
+        inPit: false,
+        pitTimer: 0,
+        qualiLapMs: 0,
         rig,
       };
     });
@@ -447,21 +526,197 @@ export class F1GameEngine {
     this.touchControls[control] = pressed;
   }
 
+  private getStats() {
+    return getCombinedCarStats(
+      this.equippedCarId,
+      this.equippedEngineId,
+      this.activeTyreId,
+      this.equippedAccessoryIds
+    );
+  }
+
   public startRace(): void {
+    this.startQualifying();
+  }
+
+  public startQualifying(): void {
     this.audio.unlock();
     this.resetPositions();
     this.lastPayout = null;
+    this.pitStopMenuOpen = false;
+    this.qualifyingTimeLeftMs = QUALIFYING_DURATION_MS;
+    this.qualifyingBestMs = null;
+    this.qualifyingResults = [];
+    this.startingGridOrder = [];
+
+    const curveLen = Math.max(120, this.circuit.curve.getLength());
+    const diffCfg = DIFFICULTY_CONFIGS[this.difficulty];
+    let fastest = Infinity;
+    this.rivals.forEach((r) => {
+      const jitter = 0.96 + Math.random() * 0.08;
+      const effectiveSpeed = Math.max(24, r.baseSpeed * diffCfg.aiSpeedMultiplier * 0.86 * jitter);
+      r.qualiLapMs = Math.round((curveLen / effectiveSpeed) * 1000);
+      r.rig.root.visible = false;
+      if (r.qualiLapMs < fastest) fastest = r.qualiLapMs;
+    });
+    this.qualifyingTargetMs = Number.isFinite(fastest) ? fastest : 18000;
+
+    this.phase = 'qualifying';
+    this.lapStartMs = performance.now();
+    this.triggerRadio(
+      'Qualifying: 1:00 to set your fastest lap! Lesser time = higher grid slot.',
+      'cyan',
+      true
+    );
+    this.emitHud(true);
+  }
+
+  public finishQualifying(): void {
+    if (this.phase !== 'qualifying') return;
+    this.pSpeed = 0;
+    this.drsActive = false;
+    this.handbrakeActive = false;
+
+    const entries: {
+      id: string;
+      name: string;
+      color: string;
+      isPlayer: boolean;
+      lapTimeMs: number | null;
+    }[] = [
+      {
+        id: 'player',
+        name: `${this.team.name.trim() || 'Your Team'} #${this.team.number}`,
+        color: this.team.primaryColor,
+        isPlayer: true,
+        lapTimeMs: this.qualifyingBestMs,
+      },
+      ...this.rivals.map((r) => ({
+        id: r.id,
+        name: r.name,
+        color: r.color,
+        isPlayer: false,
+        lapTimeMs: r.qualiLapMs,
+      })),
+    ];
+
+    entries.sort((a, b) => {
+      if (a.lapTimeMs === null && b.lapTimeMs === null) return 0;
+      if (a.lapTimeMs === null) return 1;
+      if (b.lapTimeMs === null) return -1;
+      return a.lapTimeMs - b.lapTimeMs;
+    });
+
+    this.qualifyingResults = entries.map((e, idx) => ({ ...e, position: idx + 1 }));
+    this.startingGridOrder = this.qualifyingResults.map((e) => e.id);
+    this.rivals.forEach((r) => {
+      r.rig.root.visible = true;
+    });
+
+    const playerEntry = this.qualifyingResults.find((e) => e.isPlayer);
+    const gridPos = playerEntry ? playerEntry.position : this.rivals.length + 1;
+    this.phase = 'quali_results';
+    this.triggerRadio(
+      gridPos === 1
+        ? 'POLE POSITION! You start P1!'
+        : `Qualifying complete! Starting P${gridPos} on the grid.`,
+      gridPos === 1 ? 'green' : 'gold',
+      true
+    );
+    this.emitHud(true);
+  }
+
+  public launchRaceFromGrid(): void {
+    this.audio.unlock();
+    this.resetPositions();
+    this.lastPayout = null;
+    this.pitStopMenuOpen = false;
+
+    const order =
+      this.startingGridOrder.length === this.rivals.length + 1
+        ? this.startingGridOrder
+        : ['player', ...this.rivals.map((r) => r.id)];
+
+    const curveLen = Math.max(120, this.circuit.curve.getLength());
+    const slotSpacing = 8.2;
+
+    order.forEach((id, slotIdx) => {
+      const slotDist = slotIdx * slotSpacing;
+      const safeT = (1 - Math.min(0.32, slotDist / curveLen)) % 1;
+      const pt = this.circuit.curve.getPointAt(safeT);
+      const tangent = this.circuit.curve.getTangentAt(safeT).normalize();
+      const nx = -tangent.z;
+      const nz = tangent.x;
+      const laneOffset = slotIdx === 0 ? 0 : slotIdx % 2 === 1 ? -4.2 : 4.2;
+      const wx = pt.x + nx * laneOffset;
+      const wz = pt.z + nz * laneOffset;
+      const angle = Math.atan2(tangent.x, tangent.z);
+
+      if (id === 'player') {
+        this.px = wx;
+        this.pz = wz;
+        this.pAngle = angle;
+        this.pSplineT = safeT;
+        this.pLastSplineT = safeT;
+        this.playerRig.root.position.set(this.px, 0, this.pz);
+        this.playerRig.root.rotation.y = this.pAngle;
+      } else {
+        const r = this.rivals.find((rv) => rv.id === id);
+        if (r) {
+          const rIdx = this.rivals.indexOf(r);
+          r.x = wx;
+          r.z = wz;
+          r.angle = angle;
+          r.speed = 0;
+          r.t = safeT;
+          r.laneOffset = laneOffset === 0 ? -4.2 : laneOffset;
+          r.lap = 1;
+          r.sectorPassed = false;
+          r.finished = false;
+          r.finishOrder = 99;
+          r.pitLaps = scheduleRivalPitLaps(this.totalLaps, rIdx);
+          r.pittedLaps = [];
+          r.inPit = false;
+          r.pitTimer = 0;
+          r.rig.root.visible = true;
+          r.rig.root.position.set(r.x, 0, r.z);
+          r.rig.root.rotation.y = r.angle;
+        }
+      }
+    });
+
+    const pGrid = order.indexOf('player') + 1;
     this.phase = 'lights';
     this.lightTimer = 0;
     this.lightsLit = 0;
-    this.radioMsg = `Wait for the 5 red lights... (${DIFFICULTY_CONFIGS[this.difficulty].label} · ${this.totalLaps}L)`;
+    this.radioMsg = `Starting P${pGrid} · Wait for the 5 red lights... (${DIFFICULTY_CONFIGS[this.difficulty].label} · ${this.totalLaps}L)`;
     this.radioAccent = 'red';
+    this.emitHud(true);
+  }
+
+  public confirmPitStopTyre(tyreId: TyreId): void {
+    this.audio.unlock();
+    if (!this.ownedTyreIds.includes(tyreId)) return;
+    const tyre = getTyreById(tyreId);
+    this.activeTyreId = tyreId;
+    this.persistEconomy();
+
+    const diffCfg = DIFFICULTY_CONFIGS[this.difficulty];
+    const stats = this.getStats();
+    this.pitStopMenuOpen = false;
+    this.inPit = true;
+    this.pitTimer = diffCfg.pitDuration * stats.pitDurationMult;
+    this.phase = 'racing';
+    this.triggerRadio(`Box, box! Fitting ${tyre.shortLabel} tyres...`, 'gold', true);
+    this.audio.playPitGun();
     this.emitHud(true);
   }
 
   public openGarage(): void {
     if (this.phase === 'garage') return;
-    this.prevPhaseBeforeGarage = this.phase === 'finished' ? 'ready' : this.phase;
+    this.prevPhaseBeforeGarage =
+      this.phase === 'finished' || this.phase === 'pitstop' ? 'ready' : this.phase;
+    this.pitStopMenuOpen = false;
     this.phase = 'garage';
     // Move car cleanly into the pit box in front of the team fascia banner
     this.pSpeed = 0;
@@ -475,11 +730,13 @@ export class F1GameEngine {
 
   public closeGarage(): void {
     if (this.phase !== 'garage') return;
-    if (this.prevPhaseBeforeGarage === 'racing') {
-      // Restore active racing position
+    if (this.prevPhaseBeforeGarage === 'racing' || this.prevPhaseBeforeGarage === 'qualifying') {
+      // Restore active on-track position
       this.playerRig.root.position.set(this.px, 0, this.pz);
       this.playerRig.root.rotation.y = this.pAngle;
-      this.phase = 'racing';
+      this.phase = this.prevPhaseBeforeGarage;
+    } else if (this.prevPhaseBeforeGarage === 'quali_results') {
+      this.phase = 'quali_results';
     } else {
       this.resetPositions();
       this.phase = 'ready';
@@ -538,6 +795,10 @@ export class F1GameEngine {
           ownedEngineIds: this.ownedEngineIds,
           equippedCarId: this.equippedCarId,
           equippedEngineId: this.equippedEngineId,
+          ownedTyreIds: this.ownedTyreIds,
+          activeTyreId: this.activeTyreId,
+          ownedAccessoryIds: this.ownedAccessoryIds,
+          equippedAccessoryIds: this.equippedAccessoryIds,
         })
       );
     } catch {
@@ -593,6 +854,56 @@ export class F1GameEngine {
     this.radioMsg = owned
       ? `Installed ${engine.name}`
       : `Bought & installed ${engine.name}!`;
+    this.radioAccent = 'green';
+    this.emitHud(true);
+  }
+
+  public buyOrEquipTyre(tyreId: TyreId): void {
+    this.audio.unlock();
+    const tyre = getTyreById(tyreId);
+    const owned = this.ownedTyreIds.includes(tyre.id);
+    if (!owned) {
+      if (this.cash < tyre.price) {
+        this.triggerRadio(`Need ${formatMoney(tyre.price - this.cash)} more for ${tyre.name}.`, 'red', false);
+        this.emitHud(true);
+        return;
+      }
+      this.cash -= tyre.price;
+      this.ownedTyreIds = [...this.ownedTyreIds, tyre.id];
+      this.audio.playPurchase();
+    }
+    this.activeTyreId = tyre.id;
+    this.persistEconomy();
+    this.radioMsg = owned
+      ? `Selected ${tyre.name}`
+      : `Bought & fitted ${tyre.name}!`;
+    this.radioAccent = 'green';
+    this.emitHud(true);
+  }
+
+  public buyOrEquipAccessory(accessoryId: string): void {
+    this.audio.unlock();
+    const acc = getAccessoryById(accessoryId);
+    if (!acc) return;
+    const owned = this.ownedAccessoryIds.includes(acc.id);
+    if (!owned) {
+      if (this.cash < acc.price) {
+        this.triggerRadio(`Need ${formatMoney(acc.price - this.cash)} more for ${acc.name}.`, 'red', false);
+        this.emitHud(true);
+        return;
+      }
+      this.cash -= acc.price;
+      this.ownedAccessoryIds = [...this.ownedAccessoryIds, acc.id];
+      this.audio.playPurchase();
+    }
+    this.equippedAccessoryIds = {
+      ...this.equippedAccessoryIds,
+      [acc.slot]: acc.id,
+    };
+    this.persistEconomy();
+    this.radioMsg = owned
+      ? `Equipped ${acc.name}`
+      : `Bought & fitted ${acc.name}!`;
     this.radioAccent = 'green';
     this.emitHud(true);
   }
@@ -696,7 +1007,7 @@ export class F1GameEngine {
   }
 
   public toggleDrs(): void {
-    if (this.phase !== 'racing' || this.inPit) return;
+    if ((this.phase !== 'racing' && this.phase !== 'qualifying') || this.inPit) return;
     if (!this.drsAvailable) {
       this.triggerRadio('DRS locked — wait for back straight zone.', 'gold', false);
       return;
@@ -771,6 +1082,11 @@ export class F1GameEngine {
       r.sectorPassed = false;
       r.finished = false;
       r.finishOrder = 99;
+      r.pitLaps = scheduleRivalPitLaps(this.totalLaps, idx);
+      r.pittedLaps = [];
+      r.inPit = false;
+      r.pitTimer = 0;
+      r.rig.root.visible = true;
       r.rig.root.position.set(r.x, 0, r.z);
       r.rig.root.rotation.y = r.angle;
     });
@@ -815,9 +1131,9 @@ export class F1GameEngine {
 
   private stepSimulation(dt: number): void {
     const diffCfg = DIFFICULTY_CONFIGS[this.difficulty];
-    const stats = getCombinedCarStats(this.equippedCarId, this.equippedEngineId);
+    const stats = this.getStats();
 
-    if (this.phase === 'ready') {
+    if (this.phase === 'ready' || this.phase === 'quali_results') {
       this.showcaseTime += dt;
       this.updateStartGantryVisuals();
       this.pitCrew.update(dt, 'idle', this.showcaseTime);
@@ -832,6 +1148,17 @@ export class F1GameEngine {
       this.playerRig.root.rotation.y = this.circuit.meta.pitBoxAngle;
       this.pitCrew.update(dt, 'ready', this.showcaseTime);
       this.audio.updateEngine(0, false, false, false, false, stats.engine.pitchMult, stats.engine.filterBoost, stats.engine.wave);
+      this.audio.updateSkid(false, 0);
+      return;
+    }
+
+    if (this.phase === 'pitstop') {
+      // Race is paused while player chooses which purchased tyre to fit
+      this.showcaseTime += dt;
+      this.pitCrewActive = true;
+      this.circuit.pitBeaconMat.emissiveIntensity = 1.9;
+      this.pitCrew.update(dt, 'ready', this.showcaseTime);
+      this.audio.updateEngine(0, false, false, true, false, stats.engine.pitchMult, stats.engine.filterBoost, stats.engine.wave);
       this.audio.updateSkid(false, 0);
       return;
     }
@@ -851,26 +1178,35 @@ export class F1GameEngine {
         this.triggerRadio('Lights out and away we go!', 'green', false);
         this.audio.playLightsOut();
       }
-      this.audio.updateEngine(0.18, true, false, false, true);
+      this.audio.updateEngine(0.18, true, false, false, true, stats.engine.pitchMult, stats.engine.filterBoost, stats.engine.wave);
       return;
     }
 
     const dtMs = dt * 1000;
+    const isQuali = this.phase === 'qualifying';
+    const isActiveDrive = this.phase === 'racing' || isQuali;
+
     if (this.phase === 'racing') {
       this.totalRaceMs += dtMs;
+    } else if (isQuali) {
+      this.qualifyingTimeLeftMs = Math.max(0, this.qualifyingTimeLeftMs - dtMs);
+      if (this.qualifyingTimeLeftMs <= 0) {
+        this.finishQualifying();
+        return;
+      }
     }
 
     // Player controls
     const throttle =
-      this.phase === 'racing' &&
+      isActiveDrive &&
       (this.keys.has('w') || this.keys.has('arrowup') || this.touchControls.throttle);
     const brake =
-      this.phase === 'racing' &&
+      isActiveDrive &&
       (this.keys.has('s') || this.keys.has('arrowdown') || this.touchControls.brake);
     const handbrake =
-      this.phase === 'racing' && (this.keys.has(' ') || this.touchControls.handbrake);
+      isActiveDrive && (this.keys.has(' ') || this.touchControls.handbrake);
     const steerInput =
-      this.phase === 'racing'
+      isActiveDrive
         ? (this.keys.has('d') || this.keys.has('arrowright') || this.touchControls.right ? 1 : 0) -
           (this.keys.has('a') || this.keys.has('arrowleft') || this.touchControls.left ? 1 : 0)
         : 0;
@@ -879,21 +1215,31 @@ export class F1GameEngine {
     // Dynamic Pit Box check using circuit.meta
     const m = this.circuit.meta;
     const distPit = Math.hypot(this.px - m.pitBoxX, this.pz - m.pitBoxZ);
-    this.pitHint = distPit < 26 && this.tyreWear < 90 && !this.inPit && this.phase === 'racing';
+    this.pitHint = distPit < 26 && this.tyreWear < 95 && !this.inPit && this.phase === 'racing';
 
     if (
       this.phase === 'racing' &&
       distPit < PIT_TRIGGER_RADIUS &&
       Math.abs(this.pSpeed) < PIT_MAX_ENTRY_SPEED &&
       !this.inPit &&
-      this.tyreWear < 92
+      this.tyreWear < 95
     ) {
-      this.inPit = true;
-      this.pitTimer = diffCfg.pitDuration;
+      // Pause race and ask player which purchased tyre to fit
+      this.phase = 'pitstop';
+      this.pitStopMenuOpen = true;
       this.pSpeed = 0;
       this.drsActive = false;
-      this.triggerRadio('Box, box! Pit crew servicing car...', 'gold', true);
-      this.audio.playPitGun();
+      this.handbrakeActive = false;
+      this.px = m.pitBoxX;
+      this.pz = m.pitBoxZ;
+      this.pAngle = m.pitBoxAngle;
+      this.playerRig.root.position.set(this.px, 0, this.pz);
+      this.playerRig.root.rotation.y = this.pAngle;
+      this.triggerRadio('Box, box! Race paused — choose your tyres.', 'gold', true);
+      this.audio.updateEngine(0, false, false, true, false, stats.engine.pitchMult, stats.engine.filterBoost, stats.engine.wave);
+      this.audio.updateSkid(false, 0);
+      this.emitHud(true);
+      return;
     }
 
     this.showcaseTime += dt;
@@ -911,25 +1257,32 @@ export class F1GameEngine {
         this.inPit = false;
         this.tyreWear = 100;
         this.warnedTyres = false;
-        this.triggerRadio('Green light! Tyres fitted — go, go, go!', 'green', true);
+        this.triggerRadio(
+          `Green light! ${stats.tyre.shortLabel} tyres fitted — go, go, go!`,
+          'green',
+          true
+        );
         this.audio.playLightsOut();
       }
       this.audio.updateEngine(0, false, false, true, true, stats.engine.pitchMult, stats.engine.filterBoost, stats.engine.wave);
       this.audio.updateSkid(false, 0);
-    } else if (this.phase === 'racing') {
+    } else if (isActiveDrive) {
       this.pitCrewActive = this.tyreWear < 40;
       this.pitCrew.update(dt, this.tyreWear < 40 ? 'ready' : 'idle', this.showcaseTime);
       this.circuit.pitBeaconMat.emissiveIntensity = this.tyreWear < 35 ? 1.4 : 0.65;
 
-      // Nearest track surface check + local-frame pit lane exemption
+      // Nearest track surface check + dynamic-side local-frame pit lane exemption
       const nearest = this.findNearestSpline(this.px, this.pz);
       const startLocal = this.worldToStartLocal(this.px, this.pz);
       const inPitLaneApron =
-        startLocal.x > -25 && startLocal.x < -10 && startLocal.z > -34 && startLocal.z < 76;
+        startLocal.x > m.pitLocalX - 7.5 &&
+        startLocal.x < m.pitLocalX + 7.5 &&
+        startLocal.z > -34 &&
+        startLocal.z < 76;
       this.offTrack = nearest.dist > ROAD_HALF_WIDTH + 2.2 && !inPitLaneApron;
 
       const grip = this.tyreWear < 30 ? diffCfg.gripPenalty : 1.0;
-      const grassMul = this.offTrack ? 0.56 : 1.0;
+      const grassMul = this.offTrack ? stats.offTrackGrip : 1.0;
       const topSpd =
         (stats.topSpeed + (this.drsActive ? stats.drsBonus : 0)) * grip * grassMul;
 
@@ -979,8 +1332,8 @@ export class F1GameEngine {
       this.pLastSplineT = this.pSplineT;
       this.pSplineT = nearest.t;
 
-      // Tyre wear scaled by difficulty, car grip, and handbrake skidding
-      if (Math.abs(this.pSpeed) > 5.0) {
+      // Tyre wear scaled by difficulty, car grip, tyre compound, and handbrake skidding
+      if (!isQuali && Math.abs(this.pSpeed) > 5.0) {
         const skidWear = handbrake && Math.abs(this.pSpeed) > 10 ? 1.9 : 0;
         this.tyreWear = Math.max(
           0,
@@ -1026,7 +1379,18 @@ export class F1GameEngine {
           }
         }
 
-        if (this.lap >= this.totalLaps) {
+        if (isQuali) {
+          if (this.qualifyingBestMs === null || completedLapMs < this.qualifyingBestMs) {
+            this.qualifyingBestMs = completedLapMs;
+          }
+          const fasterRivals = this.rivals.filter((rv) => rv.qualiLapMs < (this.qualifyingBestMs ?? Infinity)).length;
+          const provPos = fasterRivals + 1;
+          this.triggerRadio(
+            `Quali lap ${(completedLapMs / 1000).toFixed(2)}s — provisional P${provPos}!`,
+            provPos === 1 ? 'green' : 'cyan',
+            true
+          );
+        } else if (this.lap >= this.totalLaps) {
           this.playerFinished = true;
           this.playerFinishOrder = this.nextFinishOrder++;
           this.phase = 'finished';
@@ -1090,68 +1454,109 @@ export class F1GameEngine {
     // Smooth steering visual feedback
     this.steerVisual = THREE.MathUtils.damp(this.steerVisual, steerInput, 10, dt);
     this.crashRadioCooldown = Math.max(0, this.crashRadioCooldown - dt);
+    this.rivalPitRadioCooldown = Math.max(0, this.rivalPitRadioCooldown - dt);
 
-    // Update AI Rivals along the smooth closed spline (paced by difficulty)
-    const curveLen = this.circuit.curve.getLength();
-    for (const r of this.rivals) {
-      const pacedBase = r.baseSpeed * diffCfg.aiSpeedMultiplier;
-      const targetSpeed = this.phase === 'finished' ? pacedBase * 0.45 : pacedBase;
-      r.speed = THREE.MathUtils.damp(r.speed, targetSpeed, 2.2, dt);
+    // Update AI Rivals along the smooth closed spline (hidden during solo qualifying)
+    if (!isQuali) {
+      const curveLen = this.circuit.curve.getLength();
+      this.rivals.forEach((r, idx) => {
+        if (r.inPit) {
+          r.pitTimer -= dt;
+          const bayZ = 10 + (idx % 4) * 10;
+          const bayWorld = this.startLocalToWorld(m.pitLocalX, bayZ);
+          r.x = THREE.MathUtils.damp(r.x, bayWorld.x, 6, dt);
+          r.z = THREE.MathUtils.damp(r.z, bayWorld.z, 6, dt);
+          const angDiff = wrapAngle(m.pitBoxAngle - r.angle);
+          r.angle += angDiff * Math.min(1, dt * 6);
+          r.speed = 0;
 
-      const prevT = r.t;
-      r.t = (r.t + (r.speed * dt) / curveLen) % 1;
+          if (r.pitTimer <= 0) {
+            r.inPit = false;
+            r.speed = r.baseSpeed * diffCfg.aiSpeedMultiplier * 0.55;
+            r.t = Math.min(0.12, (bayZ + 12) / Math.max(120, curveLen));
+          }
 
-      if (r.t > 0.42 && r.t < 0.78) {
-        r.sectorPassed = true;
-      }
-      if (r.sectorPassed && prevT > 0.85 && r.t < 0.15 && !r.finished && this.phase === 'racing') {
-        r.sectorPassed = false;
-        if (r.lap >= this.totalLaps) {
-          r.finished = true;
-          r.finishOrder = this.nextFinishOrder++;
-        } else {
-          r.lap += 1;
+          r.rig.root.position.set(r.x, 0, r.z);
+          r.rig.root.rotation.y = r.angle;
+          return;
         }
-      }
 
-      const pt = this.circuit.curve.getPointAt(r.t);
-      const tangent = this.circuit.curve.getTangentAt(r.t).normalize();
-      // Right normal for lane offset
-      const nx = -tangent.z;
-      const nz = tangent.x;
-      const tx = pt.x + nx * r.laneOffset;
-      const tz = pt.z + nz * r.laneOffset;
+        const pacedBase = r.baseSpeed * diffCfg.aiSpeedMultiplier;
+        const targetSpeed = this.phase === 'finished' ? pacedBase * 0.45 : pacedBase;
+        r.speed = THREE.MathUtils.damp(r.speed, targetSpeed, 2.2, dt);
 
-      const targetAng = Math.atan2(tangent.x, tangent.z);
-      const diff = wrapAngle(targetAng - r.angle);
-      r.angle += diff * Math.min(1, dt * 6.5);
-      r.x = THREE.MathUtils.damp(r.x, tx, 5, dt);
-      r.z = THREE.MathUtils.damp(r.z, tz, 5, dt);
+        const prevT = r.t;
+        r.t = (r.t + (r.speed * dt) / curveLen) % 1;
 
-      // Gentle car-to-car separation with player
-      const dx = this.px - r.x;
-      const dz = this.pz - r.z;
-      const dist = Math.hypot(dx, dz);
-      if (dist > 0.01 && dist < 3.4 && this.phase === 'racing' && !this.inPit) {
-        const push = (3.4 - dist) * 0.5;
-        const ux = dx / dist;
-        const uz = dz / dist;
-        this.px += ux * push;
-        this.pz += uz * push;
-        this.pSpeed *= 0.94;
-        if (this.crashRadioCooldown <= 0) {
-          this.crashRadioCooldown = 3.2;
-          this.triggerRadio('Please be careful!', 'red', true);
-          this.audio.beep(95, 110, 'triangle', 0.08);
+        if (r.t > 0.42 && r.t < 0.78) {
+          r.sectorPassed = true;
         }
-      }
+        if (r.sectorPassed && prevT > 0.85 && r.t < 0.15 && !r.finished && this.phase === 'racing') {
+          r.sectorPassed = false;
+          if (r.lap >= this.totalLaps) {
+            r.finished = true;
+            r.finishOrder = this.nextFinishOrder++;
+          } else {
+            r.lap += 1;
+          }
+        }
 
-      r.rig.root.position.set(r.x, 0, r.z);
-      r.rig.root.rotation.y = r.angle;
-      const wheelSpin = r.speed * dt * 2.1;
-      for (const w of r.rig.wheels) {
-        w.rotation.x += wheelSpin;
-      }
+        // Scheduled rival pit stop at pit entry window on assigned laps
+        if (
+          this.phase === 'racing' &&
+          !r.finished &&
+          r.pitLaps.includes(r.lap) &&
+          !r.pittedLaps.includes(r.lap) &&
+          r.t >= 0.005 &&
+          r.t <= 0.08
+        ) {
+          r.pittedLaps.push(r.lap);
+          r.inPit = true;
+          r.pitTimer = 2.0 + (idx % 3) * 0.35;
+          if (this.rivalPitRadioCooldown <= 0) {
+            this.rivalPitRadioCooldown = 5.5;
+            this.triggerRadio(`${r.name} is boxing for fresh tyres!`, 'cyan', false);
+          }
+        }
+
+        const pt = this.circuit.curve.getPointAt(r.t);
+        const tangent = this.circuit.curve.getTangentAt(r.t).normalize();
+        const nx = -tangent.z;
+        const nz = tangent.x;
+        const tx = pt.x + nx * r.laneOffset;
+        const tz = pt.z + nz * r.laneOffset;
+
+        const targetAng = Math.atan2(tangent.x, tangent.z);
+        const diff = wrapAngle(targetAng - r.angle);
+        r.angle += diff * Math.min(1, dt * 6.5);
+        r.x = THREE.MathUtils.damp(r.x, tx, 5, dt);
+        r.z = THREE.MathUtils.damp(r.z, tz, 5, dt);
+
+        // Gentle car-to-car separation with player
+        const dx = this.px - r.x;
+        const dz = this.pz - r.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > 0.01 && dist < 3.4 && this.phase === 'racing' && !this.inPit) {
+          const push = (3.4 - dist) * 0.5;
+          const ux = dx / dist;
+          const uz = dz / dist;
+          this.px += ux * push;
+          this.pz += uz * push;
+          this.pSpeed *= 0.94;
+          if (this.crashRadioCooldown <= 0) {
+            this.crashRadioCooldown = 3.2;
+            this.triggerRadio('Please be careful!', 'red', true);
+            this.audio.beep(95, 110, 'triangle', 0.08);
+          }
+        }
+
+        r.rig.root.position.set(r.x, 0, r.z);
+        r.rig.root.rotation.y = r.angle;
+        const wheelSpin = r.speed * dt * 2.1;
+        for (const w of r.rig.wheels) {
+          w.rotation.x += wheelSpin;
+        }
+      });
     }
 
     // Update Player 3D rig
@@ -1183,7 +1588,7 @@ export class F1GameEngine {
     const sinA = Math.sin(this.pAngle);
     const cosA = Math.cos(this.pAngle);
 
-    if (this.phase === 'ready') {
+    if (this.phase === 'ready' || this.phase === 'quali_results') {
       // Sweeping grid showcase behind the F1 cars & 5-light start gantry on ANY track
       const angle = Math.sin(this.showcaseTime * 0.24) * 0.42;
       const camWorld = this.startLocalToWorld(Math.sin(angle) * 16.5, -18 - Math.cos(angle) * 4);
@@ -1198,11 +1603,12 @@ export class F1GameEngine {
       return;
     }
 
-    if (this.phase === 'garage') {
-      // Pit-box showcase framing car, crew & custom team fascia sign on ANY track
+    if (this.phase === 'garage' || this.phase === 'pitstop') {
+      // Pit-box showcase framing car, crew & custom team fascia sign on EITHER pit side
+      const m = this.circuit.meta;
       const sway = Math.sin(this.showcaseTime * 0.35) * 2.2;
-      const camWorld = this.startLocalToWorld(-18 + 8.8, 20 + 6.4 + sway);
-      const lookWorld = this.startLocalToWorld(-18 - 1.5, 20 - 0.5);
+      const camWorld = this.startLocalToWorld(m.pitLocalX - m.pitSide * 8.8, 20 + 6.4 + sway);
+      const lookWorld = this.startLocalToWorld(m.pitLocalX + m.pitSide * 1.5, 20 - 0.5);
       _camDesired.set(camWorld.x, 3.3, camWorld.z);
       _lookDesired.set(lookWorld.x, 1.45, lookWorld.z);
       this.camera.position.lerp(_camDesired, 1 - Math.exp(-5 * dt));
@@ -1213,6 +1619,8 @@ export class F1GameEngine {
       return;
     }
 
+    const stats = this.getStats();
+
     if (this.cameraMode === 'tcam') {
       // Cockpit overhead T-cam perspective
       _camDesired.set(this.px - sinA * 0.45, 1.52, this.pz - cosA * 0.45);
@@ -1220,7 +1628,6 @@ export class F1GameEngine {
       this.camera.position.copy(_camDesired);
       _currentLook.copy(_lookDesired);
       this.camera.lookAt(_currentLook);
-      const stats = getCombinedCarStats(this.equippedCarId, this.equippedEngineId);
       const targetFov = 68 + (Math.abs(this.pSpeed) / Math.max(45, stats.topSpeed)) * 14 + (this.drsActive ? 5 : 0);
       this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 6, dt);
       this.camera.updateProjectionMatrix();
@@ -1238,7 +1645,6 @@ export class F1GameEngine {
     _currentLook.lerp(_lookDesired, 1 - Math.exp(-10 * dt));
     this.camera.lookAt(_currentLook);
 
-    const stats = getCombinedCarStats(this.equippedCarId, this.equippedEngineId);
     const targetFov = 60 + (Math.abs(this.pSpeed) / Math.max(45, stats.topSpeed)) * 15 + (this.drsActive ? 6 : 0);
     this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 5, dt);
     this.camera.updateProjectionMatrix();
@@ -1290,7 +1696,7 @@ export class F1GameEngine {
     if (!force && now - this.lastHudEmit < 65) return;
     this.lastHudEmit = now;
 
-    const stats = getCombinedCarStats(this.equippedCarId, this.equippedEngineId);
+    const stats = this.getStats();
     const absSpeed = Math.abs(this.pSpeed);
     const speedKmh = Math.round(absSpeed * PLAYER_CONFIG.speedToKmh);
     const maxKmh = Math.round((stats.topSpeed + stats.drsBonus) * PLAYER_CONFIG.speedToKmh);
@@ -1299,6 +1705,7 @@ export class F1GameEngine {
 
     const standings = this.getStandings();
     const playerStanding = standings.find((s) => s.isPlayer)?.position ?? 1;
+    const rivalsInPit = this.rivals.filter((r) => r.inPit).length;
 
     this.onHudUpdate({
       phase: this.phase,
@@ -1323,7 +1730,7 @@ export class F1GameEngine {
       lightsLit: this.lightsLit,
       radioMsg: this.radioMsg,
       radioAccent: this.radioAccent,
-      lapTimeMs: this.phase === 'racing' ? now - this.lapStartMs : 0,
+      lapTimeMs: this.phase === 'racing' || this.phase === 'qualifying' ? now - this.lapStartMs : 0,
       bestLapMs: this.bestLapMs,
       totalRaceMs: this.totalRaceMs,
       cameraMode: this.cameraMode,
@@ -1334,18 +1741,30 @@ export class F1GameEngine {
       ownedEngineIds: [...this.ownedEngineIds],
       equippedCarId: this.equippedCarId,
       equippedEngineId: this.equippedEngineId,
+      ownedTyreIds: [...this.ownedTyreIds],
+      activeTyreId: this.activeTyreId,
+      ownedAccessoryIds: [...this.ownedAccessoryIds],
+      equippedAccessoryIds: { ...this.equippedAccessoryIds },
+      qualifyingTimeLeftMs: this.qualifyingTimeLeftMs,
+      qualifyingBestMs: this.qualifyingBestMs,
+      qualifyingTargetMs: this.qualifyingTargetMs,
+      qualifyingResults: this.qualifyingResults,
+      pitStopMenuOpen: this.pitStopMenuOpen,
+      rivalsInPit,
       lastPayout: this.lastPayout,
       results: standings,
       minimapCars: [
         { id: 'player', x: this.px, z: this.pz, angle: this.pAngle, color: this.team.primaryColor, isPlayer: true },
-        ...this.rivals.map((r) => ({
-          id: r.id,
-          x: r.x,
-          z: r.z,
-          angle: r.angle,
-          color: r.color,
-          isPlayer: false,
-        })),
+        ...(this.phase === 'qualifying'
+          ? []
+          : this.rivals.map((r) => ({
+              id: r.id,
+              x: r.x,
+              z: r.z,
+              angle: r.angle,
+              color: r.color,
+              isPlayer: false,
+            }))),
       ],
     });
   }

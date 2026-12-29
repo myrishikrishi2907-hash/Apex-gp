@@ -26,16 +26,20 @@ import { F1GameEngine } from './game/engine';
 import {
   CAR_CATALOG,
   DEFAULT_CUSTOM_WAYPOINTS,
+  DEFAULT_EQUIPPED_ACCESSORIES,
   DEFAULT_LAPS,
   DEFAULT_TEAM_CONFIG,
   DIFFICULTY_CONFIGS,
   ENGINE_CATALOG,
   formatMoney,
   getCarById,
+  getTyreById,
   MAX_LAPS,
   MIN_LAPS,
+  QUALIFYING_DURATION_MS,
   RIVAL_CONFIGS,
   STARTING_CASH,
+  TYRE_CATALOG,
   type Difficulty,
   type HudSnapshot,
   type TrackMeta,
@@ -89,6 +93,16 @@ const INITIAL_HUD: HudSnapshot = {
   ownedEngineIds: [ENGINE_CATALOG[0].id],
   equippedCarId: CAR_CATALOG[0].id,
   equippedEngineId: ENGINE_CATALOG[0].id,
+  ownedTyreIds: ['soft'],
+  activeTyreId: 'soft',
+  ownedAccessoryIds: ['aero-1', 'brakes-1', 'ers-1'],
+  equippedAccessoryIds: { ...DEFAULT_EQUIPPED_ACCESSORIES },
+  qualifyingTimeLeftMs: QUALIFYING_DURATION_MS,
+  qualifyingBestMs: null,
+  qualifyingTargetMs: 0,
+  qualifyingResults: [],
+  pitStopMenuOpen: false,
+  rivalsInPit: 0,
   lastPayout: null,
 };
 
@@ -241,7 +255,13 @@ export default function App() {
             </div>
 
             <div className="flex items-center justify-between">
-              <span className="text-slate-400">Soft Tyres</span>
+              <span className="flex items-center gap-1.5 text-slate-400">
+                <span
+                  className="w-2.5 h-2.5 rounded-full border border-white/25 shrink-0"
+                  style={{ backgroundColor: getTyreById(hud.activeTyreId).color }}
+                />
+                {getTyreById(hud.activeTyreId).shortLabel} Tyres
+              </span>
               <span className={`font-mono-num font-bold ${tyreTextColor}`}>{hud.tyreWear}%</span>
             </div>
             <div className="w-full h-1 bg-white/10 rounded-sm overflow-hidden">
@@ -279,7 +299,7 @@ export default function App() {
               </div>
             )}
 
-            {hud.phase === 'racing' && (
+            {(hud.phase === 'racing' || hud.phase === 'qualifying') && (
               <div className="flex items-center justify-between pt-1 border-t border-white/10 text-[11px]">
                 <span className="text-slate-400">Lap Time</span>
                 <span className="font-mono-num text-white">{formatRaceTime(hud.lapTimeMs)}</span>
@@ -289,6 +309,11 @@ export default function App() {
               <div className="flex items-center justify-between text-[11px]">
                 <span className="text-slate-400">Best</span>
                 <span className="font-mono-num text-sky-300">{formatRaceTime(hud.bestLapMs)}</span>
+              </div>
+            )}
+            {hud.phase === 'racing' && hud.rivalsInPit > 0 && (
+              <div className="text-[10px] font-mono-num text-amber-300 pt-0.5 text-right">
+                {hud.rivalsInPit} {hud.rivalsInPit === 1 ? 'rival' : 'rivals'} in pit lane
               </div>
             )}
           </div>
@@ -328,14 +353,45 @@ export default function App() {
             </div>
           )}
 
-          {hud.offTrack && hud.phase === 'racing' && (
+          {/* 1-Minute Qualifying Countdown Bar */}
+          {hud.phase === 'qualifying' && (
+            <div className="pointer-events-auto flex items-center gap-3 px-4 py-2 bg-[#0b0e13]/92 border border-sky-400/50 rounded-xl shadow-xl">
+              <div className="flex items-center gap-2 text-xs font-mono-num">
+                <span className="text-sky-300 font-semibold">QUALI</span>
+                <span className="text-base font-bold text-white tabular-nums">
+                  {formatRaceTime(hud.qualifyingTimeLeftMs)}
+                </span>
+              </div>
+              <div className="w-px h-4 bg-white/15" />
+              <div className="text-[11px] font-mono-num text-slate-300 whitespace-nowrap">
+                Best:{' '}
+                <span className="text-emerald-300 font-bold">
+                  {hud.qualifyingBestMs !== null ? formatRaceTime(hud.qualifyingBestMs) : '--:--.--'}
+                </span>
+                <span className="text-slate-500 mx-1.5">|</span>
+                Pole:{' '}
+                <span className="text-amber-300 font-bold">
+                  {formatRaceTime(hud.qualifyingTargetMs)}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.finishQualifying()}
+                className="px-2.5 py-1 text-[11px] font-semibold text-slate-950 bg-sky-400 hover:bg-sky-300 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Finish Quali
+              </button>
+            </div>
+          )}
+
+          {hud.offTrack && (hud.phase === 'racing' || hud.phase === 'qualifying') && (
             <div className="px-3 py-1 bg-[#1f120b]/90 border border-amber-500/50 rounded-md text-xs font-medium text-amber-300">
-              Off track — grass drag
+              Off track — {Math.round(getTyreById(hud.activeTyreId).offTrackGrip * 100)}% grip
             </div>
           )}
           {hud.pitHint && !hud.offTrack && (
             <div className="px-3 py-1 bg-[#1b1808]/90 border border-yellow-400/60 rounded-md text-xs font-medium text-yellow-300">
-              Slow down inside yellow box to pit
+              Slow down inside yellow box to pit &amp; change tyres
             </div>
           )}
         </div>
@@ -359,11 +415,17 @@ export default function App() {
           ownedEngineIds={hud.ownedEngineIds}
           equippedCarId={hud.equippedCarId}
           equippedEngineId={hud.equippedEngineId}
+          ownedTyreIds={hud.ownedTyreIds}
+          activeTyreId={hud.activeTyreId}
+          ownedAccessoryIds={hud.ownedAccessoryIds}
+          equippedAccessoryIds={hud.equippedAccessoryIds}
           onTeamChange={(t) => engineRef.current?.setTeamConfig(t)}
           onDifficultyChange={(d) => engineRef.current?.setDifficulty(d)}
           onLapsChange={(l) => engineRef.current?.setTotalLaps(l)}
           onSelectCar={(id) => engineRef.current?.buyOrEquipCar(id)}
           onSelectEngine={(id) => engineRef.current?.buyOrEquipEngine(id)}
+          onSelectTyre={(id) => engineRef.current?.buyOrEquipTyre(id)}
+          onSelectAccessory={(id) => engineRef.current?.buyOrEquipAccessory(id)}
           onClose={() => engineRef.current?.closeGarage()}
           onStartRace={() => engineRef.current?.startRace()}
         />
@@ -544,7 +606,7 @@ export default function App() {
                 className="flex-1 flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#e10600] hover:bg-[#c20500] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Play className="w-4 h-4 fill-current" />
-                Start Race
+                Start Qualifying &amp; Race
               </button>
             </div>
             <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 mt-3.5 text-[11px] text-slate-400 font-mono-num">
@@ -557,6 +619,136 @@ export default function App() {
               <span>E DRS</span>
               <span aria-hidden="true">·</span>
               <span>C Cam</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Qualifying Results Overlay -> Earned Starting Grid */}
+      {!webglError && hud.phase === 'quali_results' && (
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/55 p-4">
+          <div className="w-full max-w-md bg-[#0e1118]/95 border border-white/15 rounded-2xl p-6 shadow-2xl">
+            {(() => {
+              const pEntry = hud.qualifyingResults.find((e) => e.isPlayer);
+              const gridPos = pEntry?.position ?? hud.totalCars;
+              return (
+                <div className="text-center mb-4">
+                  <div className="font-mono-num text-xs text-sky-300 mb-1">
+                    Qualifying Complete · Starting Grid
+                  </div>
+                  <h2 className="font-display text-3xl font-extrabold text-white">
+                    {gridPos === 1 ? 'P1 Pole Position!' : `Start P${gridPos}`}
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-1 font-mono-num">
+                    Your best:{' '}
+                    {pEntry?.lapTimeMs !== null && pEntry?.lapTimeMs !== undefined
+                      ? formatRaceTime(pEntry.lapTimeMs)
+                      : 'No lap set (back of grid)'}
+                  </p>
+                </div>
+              );
+            })()}
+
+            <div className="divide-y divide-white/10 border-y border-white/10 mb-5 max-h-56 overflow-y-auto">
+              {hud.qualifyingResults.map((entry) => (
+                <div
+                  key={entry.id}
+                  className={`flex items-center justify-between py-2 px-2 text-sm ${
+                    entry.isPlayer ? 'bg-sky-500/15 font-semibold text-white' : 'text-slate-300'
+                  }`}
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="font-mono-num w-6 text-slate-400">P{entry.position}</span>
+                    <span
+                      className="w-2.5 h-2.5 rounded-sm shrink-0"
+                      style={{ backgroundColor: entry.color }}
+                    />
+                    <span className="truncate">{entry.name}</span>
+                  </div>
+                  <span className="font-mono-num text-xs text-slate-300 shrink-0 ml-2">
+                    {entry.lapTimeMs !== null ? formatRaceTime(entry.lapTimeMs) : 'NO TIME'}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => engineRef.current?.launchRaceFromGrid()}
+                className="flex-1 flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#e10600] hover:bg-[#c20500] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Play className="w-4 h-4 fill-current" />
+                Start Race (5 Lights)
+              </button>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.openGarage()}
+                className="flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium text-slate-200 bg-white/10 hover:bg-white/16 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Wrench className="w-4 h-4" />
+                Shop
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Paused Pit Stop Tyre Selection Modal */}
+      {!webglError && hud.phase === 'pitstop' && hud.pitStopMenuOpen && (
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md bg-[#0e1118]/96 border border-amber-400/50 rounded-2xl p-5 shadow-2xl">
+            <div className="text-center mb-4">
+              <div className="font-mono-num text-xs font-semibold text-amber-300 mb-1">
+                RACE PAUSED · PIT STOP
+              </div>
+              <h2 className="font-display text-2xl font-extrabold text-white">
+                Choose Your Tyres
+              </h2>
+              <p className="text-xs text-slate-400 mt-1">
+                Pick a purchased compound to fit and resume the race.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              {TYRE_CATALOG.map((tyre) => {
+                const owned = hud.ownedTyreIds.includes(tyre.id);
+                const lifePct = Math.round(100 / tyre.wearMult);
+                const spdPct = Math.round((tyre.speedMult - 1) * 100);
+                return (
+                  <button
+                    key={tyre.id}
+                    type="button"
+                    disabled={!owned}
+                    onClick={() => engineRef.current?.confirmPitStopTyre(tyre.id)}
+                    className={`w-full flex items-center justify-between gap-3 p-3 rounded-xl border text-left transition-colors ${
+                      owned
+                        ? 'bg-white/6 hover:bg-emerald-500/18 border-white/15 hover:border-emerald-400/60 cursor-pointer'
+                        : 'bg-black/35 border-white/8 opacity-45 cursor-not-allowed'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span
+                        className="w-5 h-5 rounded-full border-2 border-neutral-800 shrink-0 shadow"
+                        style={{ backgroundColor: tyre.color }}
+                      />
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-white">{tyre.name}</div>
+                        <div className="text-[11px] font-mono-num text-slate-400">
+                          Life {lifePct}% · Spd {spdPct >= 0 ? `+${spdPct}` : spdPct}% · Off-track {Math.round(tyre.offTrackGrip * 100)}%
+                        </div>
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2.5 py-1 text-[11px] font-semibold rounded-md whitespace-nowrap shrink-0 ${
+                        owned ? 'bg-emerald-500 text-slate-950' : 'bg-white/10 text-slate-400'
+                      }`}
+                    >
+                      {owned ? 'Fit & Go' : 'Buy in Shop'}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>
@@ -661,8 +853,8 @@ export default function App() {
         </div>
       )}
 
-      {/* Touch Controls for mobile/tablet viewports during active racing */}
-      {!webglError && hud.phase === 'racing' && (
+      {/* Touch Controls for mobile/tablet viewports during active racing/qualifying */}
+      {!webglError && (hud.phase === 'racing' || hud.phase === 'qualifying') && (
         <div className="md:hidden pointer-events-none absolute bottom-20 inset-x-4 z-10 flex items-end justify-between">
           <div className="pointer-events-auto flex items-center gap-2">
             <button
@@ -740,7 +932,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => engineRef.current?.toggleDrs()}
-              disabled={hud.phase !== 'racing' || !hud.drsAvailable}
+              disabled={(hud.phase !== 'racing' && hud.phase !== 'qualifying') || !hud.drsAvailable}
               className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                 hud.drsActive
                   ? 'bg-emerald-500 text-slate-950 font-semibold'

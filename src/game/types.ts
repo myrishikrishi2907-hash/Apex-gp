@@ -1,6 +1,14 @@
 export type CameraMode = 'chase' | 'tcam';
 
-export type GamePhase = 'ready' | 'garage' | 'lights' | 'racing' | 'finished';
+export type GamePhase =
+  | 'ready'
+  | 'garage'
+  | 'qualifying'
+  | 'quali_results'
+  | 'lights'
+  | 'racing'
+  | 'pitstop'
+  | 'finished';
 
 export type TrackMode = 'normal' | 'custom';
 
@@ -291,15 +299,227 @@ export const ENGINE_CATALOG: EngineSpec[] = [
   },
 ];
 
+export type TyreId = 'soft' | 'medium' | 'hard' | 'wet';
+
+export interface TyreSpec {
+  id: TyreId;
+  name: string;
+  shortLabel: string;
+  color: string;
+  price: number;
+  wearMult: number; // higher = wears faster
+  speedMult: number;
+  handlingMult: number;
+  offTrackGrip: number; // grass multiplier (default 0.56)
+  description: string;
+}
+
+export const TYRE_CATALOG: TyreSpec[] = [
+  {
+    id: 'soft',
+    name: 'Soft Compound',
+    shortLabel: 'Soft',
+    color: '#ef4444',
+    price: 0,
+    wearMult: 1.45,
+    speedMult: 1.04,
+    handlingMult: 1.06,
+    offTrackGrip: 0.54,
+    description: 'Fastest grip & launch, quickest tyre wear',
+  },
+  {
+    id: 'medium',
+    name: 'Medium Compound',
+    shortLabel: 'Medium',
+    color: '#facc15',
+    price: 12000,
+    wearMult: 0.92,
+    speedMult: 1.0,
+    handlingMult: 1.0,
+    offTrackGrip: 0.6,
+    description: 'Balanced pace & steady race durability',
+  },
+  {
+    id: 'hard',
+    name: 'Hard Compound',
+    shortLabel: 'Hard',
+    color: '#f8fafc',
+    price: 25000,
+    wearMult: 0.56,
+    speedMult: 0.96,
+    handlingMult: 0.96,
+    offTrackGrip: 0.64,
+    description: 'Longest tyre life, great for 5-10 lap runs',
+  },
+  {
+    id: 'wet',
+    name: 'Wet All-Weather',
+    shortLabel: 'Wet',
+    color: '#38bdf8',
+    price: 35000,
+    wearMult: 0.78,
+    speedMult: 0.95,
+    handlingMult: 1.04,
+    offTrackGrip: 0.86,
+    description: 'High stability off-track & hairpin control',
+  },
+];
+
+export type AccessorySlot = 'aero' | 'brakes' | 'ers';
+
+export interface AccessorySpec {
+  id: string;
+  slot: AccessorySlot;
+  name: string;
+  price: number;
+  handlingBonus: number;
+  drsBonusAdd: number;
+  brakeBonus: number;
+  pitDurationMult: number;
+  accelMult: number;
+  summary: string;
+}
+
+export const ACCESSORY_CATALOG: AccessorySpec[] = [
+  {
+    id: 'aero-1',
+    slot: 'aero',
+    name: 'Standard Wing',
+    price: 0,
+    handlingBonus: 0,
+    drsBonusAdd: 0,
+    brakeBonus: 0,
+    pitDurationMult: 1.0,
+    accelMult: 1.0,
+    summary: 'Factory downforce setup',
+  },
+  {
+    id: 'aero-2',
+    slot: 'aero',
+    name: 'Carbon Aero Kit',
+    price: 22000,
+    handlingBonus: 0.14,
+    drsBonusAdd: 3,
+    brakeBonus: 0,
+    pitDurationMult: 1.0,
+    accelMult: 1.0,
+    summary: '+Sharp turn-in & +14 km/h DRS',
+  },
+  {
+    id: 'aero-3',
+    slot: 'aero',
+    name: 'Active Aero X',
+    price: 75000,
+    handlingBonus: 0.28,
+    drsBonusAdd: 7,
+    brakeBonus: 0,
+    pitDurationMult: 1.0,
+    accelMult: 1.0,
+    summary: 'Max corner grip & +32 km/h DRS',
+  },
+  {
+    id: 'brakes-1',
+    slot: 'brakes',
+    name: 'Steel Brakes',
+    price: 0,
+    handlingBonus: 0,
+    drsBonusAdd: 0,
+    brakeBonus: 0,
+    pitDurationMult: 1.0,
+    accelMult: 1.0,
+    summary: 'Standard calipers & pit jacks',
+  },
+  {
+    id: 'brakes-2',
+    slot: 'brakes',
+    name: 'Ceramic Brakes',
+    price: 18000,
+    handlingBonus: 0,
+    drsBonusAdd: 0,
+    brakeBonus: 0.85,
+    pitDurationMult: 0.82,
+    accelMult: 1.0,
+    summary: 'Harder braking & -18% pit time',
+  },
+  {
+    id: 'brakes-3',
+    slot: 'brakes',
+    name: 'Carbon Pit Kit',
+    price: 60000,
+    handlingBonus: 0,
+    drsBonusAdd: 0,
+    brakeBonus: 1.6,
+    pitDurationMult: 0.62,
+    accelMult: 1.0,
+    summary: 'Pro stopping & lightning pits',
+  },
+  {
+    id: 'ers-1',
+    slot: 'ers',
+    name: 'Standard ERS',
+    price: 0,
+    handlingBonus: 0,
+    drsBonusAdd: 0,
+    brakeBonus: 0,
+    pitDurationMult: 1.0,
+    accelMult: 1.0,
+    summary: 'Stock hybrid recovery',
+  },
+  {
+    id: 'ers-2',
+    slot: 'ers',
+    name: 'Rapid ERS Cell',
+    price: 30000,
+    handlingBonus: 0,
+    drsBonusAdd: 0,
+    brakeBonus: 0,
+    pitDurationMult: 1.0,
+    accelMult: 1.12,
+    summary: '+12% launch & exit acceleration',
+  },
+  {
+    id: 'ers-3',
+    slot: 'ers',
+    name: 'Hyper Boost ERS',
+    price: 95000,
+    handlingBonus: 0,
+    drsBonusAdd: 0,
+    brakeBonus: 0,
+    pitDurationMult: 1.0,
+    accelMult: 1.26,
+    summary: '+26% electric boost surge',
+  },
+];
+
+export const DEFAULT_EQUIPPED_ACCESSORIES: Record<AccessorySlot, string> = {
+  aero: 'aero-1',
+  brakes: 'brakes-1',
+  ers: 'ers-1',
+};
+
+export const QUALIFYING_DURATION_MS = 60000;
+
+export interface QualifyingEntry {
+  id: string;
+  name: string;
+  color: string;
+  isPlayer: boolean;
+  lapTimeMs: number | null;
+  position: number;
+}
+
 export interface CombinedCarStats {
   car: CarSpec;
   engine: EngineSpec;
+  tyre: TyreSpec;
   topSpeed: number;
   accelRate: number;
   handling: number;
   drsBonus: number;
   tyreWearMult: number;
   brakeRate: number;
+  offTrackGrip: number;
+  pitDurationMult: number;
 }
 
 export function getCarById(id: string): CarSpec {
@@ -310,18 +530,45 @@ export function getEngineById(id: string): EngineSpec {
   return ENGINE_CATALOG.find((e) => e.id === id) ?? ENGINE_CATALOG[0];
 }
 
-export function getCombinedCarStats(carId: string, engineId: string): CombinedCarStats {
+export function getTyreById(id: string): TyreSpec {
+  return TYRE_CATALOG.find((t) => t.id === id) ?? TYRE_CATALOG[0];
+}
+
+export function getAccessoryById(id: string): AccessorySpec | undefined {
+  return ACCESSORY_CATALOG.find((a) => a.id === id);
+}
+
+export function getCombinedCarStats(
+  carId: string,
+  engineId: string,
+  tyreId: TyreId = 'soft',
+  accessories: Record<AccessorySlot, string> = DEFAULT_EQUIPPED_ACCESSORIES
+): CombinedCarStats {
   const car = getCarById(carId);
   const engine = getEngineById(engineId);
+  const tyre = getTyreById(tyreId);
+  const aero = getAccessoryById(accessories.aero);
+  const brakes = getAccessoryById(accessories.brakes);
+  const ers = getAccessoryById(accessories.ers);
+
+  const handlingBonus = aero?.handlingBonus ?? 0;
+  const drsAcc = aero?.drsBonusAdd ?? 0;
+  const brakeBonus = brakes?.brakeBonus ?? 0;
+  const pitDurationMult = brakes?.pitDurationMult ?? 1.0;
+  const ersAccel = ers?.accelMult ?? 1.0;
+
   return {
     car,
     engine,
-    topSpeed: car.topSpeed + engine.speedBonus,
-    accelRate: car.accelRate * engine.accelMult,
-    handling: car.handling,
-    drsBonus: car.drsBonus + engine.drsBonusAdd,
-    tyreWearMult: car.tyreWearMult,
-    brakeRate: car.brakeRate,
+    tyre,
+    topSpeed: (car.topSpeed + engine.speedBonus) * tyre.speedMult,
+    accelRate: car.accelRate * engine.accelMult * ersAccel,
+    handling: (car.handling + handlingBonus) * tyre.handlingMult,
+    drsBonus: car.drsBonus + engine.drsBonusAdd + drsAcc,
+    tyreWearMult: car.tyreWearMult * tyre.wearMult,
+    brakeRate: car.brakeRate + brakeBonus,
+    offTrackGrip: tyre.offTrackGrip,
+    pitDurationMult,
   };
 }
 
@@ -401,6 +648,16 @@ export interface HudSnapshot {
   ownedEngineIds: string[];
   equippedCarId: string;
   equippedEngineId: string;
+  ownedTyreIds: TyreId[];
+  activeTyreId: TyreId;
+  ownedAccessoryIds: string[];
+  equippedAccessoryIds: Record<AccessorySlot, string>;
+  qualifyingTimeLeftMs: number;
+  qualifyingBestMs: number | null;
+  qualifyingTargetMs: number;
+  qualifyingResults: QualifyingEntry[];
+  pitStopMenuOpen: boolean;
+  rivalsInPit: number;
   lastPayout: RacePayoutBreakdown | null;
 }
 
@@ -501,6 +758,8 @@ export interface TrackMeta {
   pitBoxZ: number;
   pitBoxAngle: number;
   pitBoxT: number;
+  pitSide: -1 | 1;
+  pitLocalX: number;
   drsStartT: number;
   drsEndT: number;
   drsLineX: number;

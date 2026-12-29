@@ -1,22 +1,31 @@
 import { useState } from 'react';
-import { Car, Check, Cog, Minus, Palette, Play, Plus, X } from 'lucide-react';
+import { Car, Check, CircleDot, Cog, Minus, Palette, Play, Plus, X } from 'lucide-react';
 import {
   ACCENT_PRESETS,
+  ACCESSORY_CATALOG,
   CAR_CATALOG,
   DIFFICULTY_CONFIGS,
   ENGINE_CATALOG,
   formatMoney,
-  getCarById,
-  getEngineById,
+  getCombinedCarStats,
   LIVERY_PRESETS,
   MAX_LAPS,
   MIN_LAPS,
   PLAYER_CONFIG,
+  TYRE_CATALOG,
+  type AccessorySlot,
   type Difficulty,
   type TeamConfig,
+  type TyreId,
 } from '../game/types';
 
-type GarageTab = 'cars' | 'engines' | 'team';
+type GarageTab = 'cars' | 'engines' | 'gear' | 'team';
+
+const ACCESSORY_SECTIONS: { slot: AccessorySlot; title: string }[] = [
+  { slot: 'aero', title: 'Aero Wings' },
+  { slot: 'brakes', title: 'Brakes & Pit Kit' },
+  { slot: 'ers', title: 'Turbo ERS Battery' },
+];
 
 interface GaragePanelProps {
   team: TeamConfig;
@@ -27,12 +36,18 @@ interface GaragePanelProps {
   ownedEngineIds: string[];
   equippedCarId: string;
   equippedEngineId: string;
+  ownedTyreIds: TyreId[];
+  activeTyreId: TyreId;
+  ownedAccessoryIds: string[];
+  equippedAccessoryIds: Record<AccessorySlot, string>;
   initialTab?: GarageTab;
   onTeamChange: (team: TeamConfig) => void;
   onDifficultyChange: (difficulty: Difficulty) => void;
   onLapsChange: (laps: number) => void;
   onSelectCar: (carId: string) => void;
   onSelectEngine: (engineId: string) => void;
+  onSelectTyre: (tyreId: TyreId) => void;
+  onSelectAccessory: (accessoryId: string) => void;
   onClose: () => void;
   onStartRace: () => void;
 }
@@ -62,22 +77,33 @@ export function GaragePanel({
   ownedEngineIds,
   equippedCarId,
   equippedEngineId,
+  ownedTyreIds,
+  activeTyreId,
+  ownedAccessoryIds,
+  equippedAccessoryIds,
   initialTab = 'cars',
   onTeamChange,
   onDifficultyChange,
   onLapsChange,
   onSelectCar,
   onSelectEngine,
+  onSelectTyre,
+  onSelectAccessory,
   onClose,
   onStartRace,
 }: GaragePanelProps) {
   const [tab, setTab] = useState<GarageTab>(initialTab);
   const diffInfo = DIFFICULTY_CONFIGS[difficulty];
-  const currentCar = getCarById(equippedCarId);
-  const currentEngine = getEngineById(equippedEngineId);
+  const combined = getCombinedCarStats(
+    equippedCarId,
+    equippedEngineId,
+    activeTyreId,
+    equippedAccessoryIds
+  );
+  const currentCar = combined.car;
+  const currentEngine = combined.engine;
   const currentMaxKmh = Math.round(
-    (currentCar.topSpeed + currentEngine.speedBonus + currentCar.drsBonus + currentEngine.drsBonusAdd) *
-      PLAYER_CONFIG.speedToKmh
+    (combined.topSpeed + combined.drsBonus) * PLAYER_CONFIG.speedToKmh
   );
 
   return (
@@ -115,35 +141,45 @@ export function GaragePanel({
         </div>
 
         {/* Tab Bar */}
-        <div className="grid grid-cols-3 gap-1 p-1 mt-3 bg-black/50 border border-white/10 rounded-lg">
+        <div className="grid grid-cols-4 gap-1 p-1 mt-3 bg-black/50 border border-white/10 rounded-lg">
           <button
             type="button"
             onClick={() => setTab('cars')}
-            className={`flex items-center justify-center gap-1 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+            className={`flex items-center justify-center gap-1 py-1.5 text-[11px] font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
               tab === 'cars' ? 'bg-[#e10600] text-white' : 'text-slate-400 hover:text-white hover:bg-white/8'
             }`}
           >
-            <Car className="w-3.5 h-3.5" />
-            Cars ({CAR_CATALOG.length})
+            <Car className="w-3.5 h-3.5 shrink-0" />
+            Cars
           </button>
           <button
             type="button"
             onClick={() => setTab('engines')}
-            className={`flex items-center justify-center gap-1 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+            className={`flex items-center justify-center gap-1 py-1.5 text-[11px] font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
               tab === 'engines' ? 'bg-[#e10600] text-white' : 'text-slate-400 hover:text-white hover:bg-white/8'
             }`}
           >
-            <Cog className="w-3.5 h-3.5" />
+            <Cog className="w-3.5 h-3.5 shrink-0" />
             Engines
           </button>
           <button
             type="button"
+            onClick={() => setTab('gear')}
+            className={`flex items-center justify-center gap-1 py-1.5 text-[11px] font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+              tab === 'gear' ? 'bg-[#e10600] text-white' : 'text-slate-400 hover:text-white hover:bg-white/8'
+            }`}
+          >
+            <CircleDot className="w-3.5 h-3.5 shrink-0" />
+            Gear
+          </button>
+          <button
+            type="button"
             onClick={() => setTab('team')}
-            className={`flex items-center justify-center gap-1 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+            className={`flex items-center justify-center gap-1 py-1.5 text-[11px] font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
               tab === 'team' ? 'bg-[#e10600] text-white' : 'text-slate-400 hover:text-white hover:bg-white/8'
             }`}
           >
-            <Palette className="w-3.5 h-3.5" />
+            <Palette className="w-3.5 h-3.5 shrink-0" />
             Team
           </button>
         </div>
@@ -293,6 +329,143 @@ export function GaragePanel({
               );
             })}
           </>
+        )}
+
+        {tab === 'gear' && (
+          <div className="space-y-4">
+            {/* Tyre Compounds */}
+            <div className="space-y-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                Tyre Compounds
+              </div>
+              {TYRE_CATALOG.map((tyre) => {
+                const owned = ownedTyreIds.includes(tyre.id);
+                const active = activeTyreId === tyre.id;
+                const canAfford = cash >= tyre.price;
+                const lifePct = Math.round(100 / tyre.wearMult);
+                const spdPct = Math.round((tyre.speedMult - 1) * 100);
+                return (
+                  <div
+                    key={tyre.id}
+                    className={`p-3 rounded-xl border transition-colors ${
+                      active
+                        ? 'bg-emerald-500/12 border-emerald-400/60'
+                        : 'bg-white/4 border-white/10 hover:border-white/25'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <span
+                          className="w-4 h-4 rounded-full border-2 border-neutral-800 shrink-0 mt-0.5 shadow"
+                          style={{ backgroundColor: tyre.color }}
+                        />
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-white">{tyre.name}</div>
+                          <div className="text-[10px] text-slate-400 mt-0.5">
+                            {tyre.description}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1.5 text-[10px] font-mono-num text-emerald-300">
+                            <span>Life {lifePct}%</span>
+                            <span className="text-slate-600">·</span>
+                            <span>
+                              Spd {spdPct >= 0 ? `+${spdPct}` : spdPct}%
+                            </span>
+                            <span className="text-slate-600">·</span>
+                            <span className="text-sky-300">
+                              Off-track {Math.round(tyre.offTrackGrip * 100)}%
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={active || (!owned && !canAfford)}
+                        onClick={() => onSelectTyre(tyre.id)}
+                        className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                          active
+                            ? 'bg-emerald-500 text-slate-950'
+                            : owned
+                            ? 'bg-white/14 hover:bg-white/24 text-white'
+                            : canAfford
+                            ? 'bg-amber-400 hover:bg-amber-300 text-slate-950'
+                            : 'bg-white/8 text-slate-500'
+                        }`}
+                      >
+                        {active ? (
+                          <span className="flex items-center gap-1">
+                            <Check className="w-3 h-3" /> Active
+                          </span>
+                        ) : owned ? (
+                          'Select'
+                        ) : (
+                          formatMoney(tyre.price)
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Accessories grouped by slot */}
+            {ACCESSORY_SECTIONS.map((section) => {
+              const items = ACCESSORY_CATALOG.filter((a) => a.slot === section.slot);
+              return (
+                <div key={section.slot} className="space-y-2">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    {section.title}
+                  </div>
+                  {items.map((acc) => {
+                    const owned = ownedAccessoryIds.includes(acc.id);
+                    const equipped = equippedAccessoryIds[section.slot] === acc.id;
+                    const canAfford = cash >= acc.price;
+                    return (
+                      <div
+                        key={acc.id}
+                        className={`p-3 rounded-xl border transition-colors ${
+                          equipped
+                            ? 'bg-sky-500/12 border-sky-400/60'
+                            : 'bg-white/4 border-white/10 hover:border-white/25'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-white">{acc.name}</div>
+                            <div className="text-[10px] text-slate-400 mt-0.5">{acc.summary}</div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={equipped || (!owned && !canAfford)}
+                            onClick={() => onSelectAccessory(acc.id)}
+                            className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                              equipped
+                                ? 'bg-sky-400 text-slate-950'
+                                : owned
+                                ? 'bg-white/14 hover:bg-white/24 text-white'
+                                : canAfford
+                                ? 'bg-amber-400 hover:bg-amber-300 text-slate-950'
+                                : 'bg-white/8 text-slate-500'
+                            }`}
+                          >
+                            {equipped ? (
+                              <span className="flex items-center gap-1">
+                                <Check className="w-3 h-3" /> In Use
+                              </span>
+                            ) : owned ? (
+                              'Equip'
+                            ) : (
+                              formatMoney(acc.price)
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
         )}
 
         {tab === 'team' && (

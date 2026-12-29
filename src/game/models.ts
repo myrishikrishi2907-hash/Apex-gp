@@ -9,10 +9,12 @@ import {
   RIVAL_CONFIGS,
   ROAD_HALF_WIDTH,
   TRACK_WAYPOINTS,
+  WEATHER_CONFIGS,
   type PitBayMeta,
   type TeamConfig,
   type TrackMeta,
   type TrackWaypoint,
+  type WeatherId,
 } from './types';
 import {
   createAsphaltTexture,
@@ -24,6 +26,8 @@ import {
   createKerbTexture,
   createLollipopTexture,
   createPitBoxTexture,
+  createPodiumBackdropTexture,
+  createPodiumNumberTexture,
   createSkyDomeTexture,
   drawGarageSign,
 } from './textures';
@@ -60,6 +64,12 @@ export interface CircuitBuild {
   rivalPitBeaconMats: THREE.MeshStandardMaterial[];
   samplePoints: THREE.Vector3[];
   updateGarageSign: (teamName: string, teamNumber: string, primaryColor: string, accentColor: string) => void;
+  applyWeather: (weather: WeatherId) => void;
+  dispose: () => void;
+}
+
+export interface CircuitEnvBuild {
+  applyWeather: (weather: WeatherId) => void;
   dispose: () => void;
 }
 
@@ -724,7 +734,11 @@ export function createPitCrew(primaryColor: string, accentColor: string): PitCre
   };
 }
 
-export function buildCircuitEnvironment(scene: THREE.Scene, maxAnisotropy: number): { dispose: () => void } {
+export function buildCircuitEnvironment(
+  scene: THREE.Scene,
+  maxAnisotropy: number,
+  initialWeather: WeatherId = 'pleasant'
+): CircuitEnvBuild {
   const disposables: { dispose: () => void }[] = [];
   const track = <T extends { dispose: () => void }>(item: T): T => {
     disposables.push(item);
@@ -732,7 +746,7 @@ export function buildCircuitEnvironment(scene: THREE.Scene, maxAnisotropy: numbe
   };
 
   // Sky dome (expanded for longer GP circuits)
-  const skyTex = track(createSkyDomeTexture());
+  let skyTex = createSkyDomeTexture(initialWeather);
   const skyGeo = track(new THREE.SphereGeometry(1180, 24, 16));
   const skyMat = track(
     new THREE.MeshBasicMaterial({
@@ -744,13 +758,13 @@ export function buildCircuitEnvironment(scene: THREE.Scene, maxAnisotropy: numbe
   );
   scene.add(new THREE.Mesh(skyGeo, skyMat));
 
-  // Extended grass ground terrain (no floating box edge)
-  const grassTex = track(createGrassTexture(maxAnisotropy));
+  // Extended grass/snow/desert ground terrain (no floating box edge)
+  let grassTex = createGrassTexture(maxAnisotropy, initialWeather);
   const groundGeo = track(new THREE.PlaneGeometry(2800, 2800));
   const groundMat = track(
     new THREE.MeshStandardMaterial({
       map: grassTex,
-      roughness: 0.96,
+      roughness: initialWeather === 'snow' ? 0.88 : 0.96,
       metalness: 0.0,
     })
   );
@@ -761,7 +775,9 @@ export function buildCircuitEnvironment(scene: THREE.Scene, maxAnisotropy: numbe
   scene.add(ground);
 
   // Rolling distant horizon hills so the landscape feels grounded & natural
-  const hillMat = track(new THREE.MeshStandardMaterial({ color: '#396f45', roughness: 0.98 }));
+  const hillMat = track(
+    new THREE.MeshStandardMaterial({ color: WEATHER_CONFIGS[initialWeather].hillColor, roughness: 0.98 })
+  );
   const hillGeo = track(new THREE.ConeGeometry(165, 64, 12));
   const hillDefs = [
     { x: -420, z: 380, sx: 1.9, sy: 1.0, sz: 1.6 },
@@ -778,7 +794,25 @@ export function buildCircuitEnvironment(scene: THREE.Scene, maxAnisotropy: numbe
   }
 
   return {
+    applyWeather: (weather: WeatherId) => {
+      const nextSky = createSkyDomeTexture(weather);
+      skyMat.map = nextSky;
+      skyMat.needsUpdate = true;
+      skyTex.dispose();
+      skyTex = nextSky;
+
+      const nextGrass = createGrassTexture(maxAnisotropy, weather);
+      groundMat.map = nextGrass;
+      groundMat.roughness = weather === 'snow' ? 0.86 : weather === 'wet' ? 0.65 : 0.96;
+      groundMat.needsUpdate = true;
+      grassTex.dispose();
+      grassTex = nextGrass;
+
+      hillMat.color.set(WEATHER_CONFIGS[weather].hillColor);
+    },
     dispose: () => {
+      skyTex.dispose();
+      grassTex.dispose();
       disposables.forEach((d) => d.dispose());
     },
   };
@@ -789,7 +823,8 @@ export function buildCircuitScene(
   maxAnisotropy: number,
   waypoints: TrackWaypoint[] = TRACK_WAYPOINTS,
   isCustom = false,
-  team?: TeamConfig
+  team?: TeamConfig,
+  initialWeather: WeatherId = 'pleasant'
 ): CircuitBuild {
   const root = new THREE.Group();
   scene.add(root);
@@ -829,14 +864,16 @@ export function buildCircuitScene(
     z: startPt.z - lx * Math.sin(startAngle) + lz * Math.cos(startAngle),
   });
 
-  // Road surface ribbon
-  const asphaltTex = track(createAsphaltTexture(maxAnisotropy));
+  // Road surface ribbon (dynamic per climate)
+  const wCfg = WEATHER_CONFIGS[initialWeather];
+  let asphaltTex = createAsphaltTexture(maxAnisotropy, initialWeather);
   const roadGeo = track(createRibbonsAlongCurve(curve, sampleCount, -ROAD_HALF_WIDTH, ROAD_HALF_WIDTH, 0.03, 0.04));
   const roadMat = track(
     new THREE.MeshStandardMaterial({
       map: asphaltTex,
-      roughness: 0.88,
-      metalness: 0.06,
+      roughness: wCfg.roadRoughness,
+      metalness: wCfg.roadMetalness,
+      envMapIntensity: wCfg.wetSheen ? 1.55 : 0.9,
       polygonOffset: true,
       polygonOffsetFactor: -1,
     })
@@ -973,8 +1010,9 @@ export function buildCircuitScene(
   // Full-length pit lane tarmac + angled entry/exit aprons connecting cleanly to the wider straight
   const pitTarmacMat = track(
     new THREE.MeshStandardMaterial({
-      color: '#434852',
-      roughness: 0.9,
+      color: wCfg.pitColor,
+      roughness: wCfg.wetSheen ? 0.34 : 0.9,
+      metalness: wCfg.wetSheen ? 0.2 : 0.04,
       polygonOffset: true,
       polygonOffsetFactor: -1,
     })
@@ -1494,6 +1532,600 @@ export function buildCircuitScene(
       stripeMat.color.set(primaryColor);
       drawGarageSign(garageSignCanvas, teamName, teamNumber, primaryColor, accentColor);
       garageSignTex.needsUpdate = true;
+    },
+    applyWeather: (weather: WeatherId) => {
+      const nextCfg = WEATHER_CONFIGS[weather];
+      const nextAsphalt = createAsphaltTexture(maxAnisotropy, weather);
+      roadMat.map = nextAsphalt;
+      roadMat.roughness = nextCfg.roadRoughness;
+      roadMat.metalness = nextCfg.roadMetalness;
+      roadMat.envMapIntensity = nextCfg.wetSheen ? 1.55 : 0.9;
+      roadMat.needsUpdate = true;
+      asphaltTex.dispose();
+      asphaltTex = nextAsphalt;
+
+      pitTarmacMat.color.set(nextCfg.pitColor);
+      pitTarmacMat.roughness = nextCfg.wetSheen ? 0.34 : 0.9;
+      pitTarmacMat.metalness = nextCfg.wetSheen ? 0.2 : 0.04;
+    },
+    dispose: () => {
+      scene.remove(root);
+      asphaltTex.dispose();
+      disposables.forEach((d) => d.dispose());
+    },
+  };
+}
+
+export interface WeatherParticlesRig {
+  setMode: (mode: 'none' | 'rain' | 'snow' | 'dust') => void;
+  update: (dt: number, anchorX: number, anchorZ: number) => void;
+  dispose: () => void;
+}
+
+export function createWeatherParticles(scene: THREE.Scene): WeatherParticlesRig {
+  const count = 900;
+  const positions = new Float32Array(count * 3);
+  const velocities = new Float32Array(count);
+  const spreadX = 110;
+  const spreadZ = 110;
+  const maxHeight = 48;
+
+  for (let i = 0; i < count; i++) {
+    positions[i * 3] = (Math.random() - 0.5) * spreadX;
+    positions[i * 3 + 1] = Math.random() * maxHeight;
+    positions[i * 3 + 2] = (Math.random() - 0.5) * spreadZ;
+    velocities[i] = 0.75 + Math.random() * 0.6;
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+
+  const mat = new THREE.PointsMaterial({
+    color: '#cbd5e1',
+    size: 0.32,
+    transparent: true,
+    opacity: 0.7,
+    depthWrite: false,
+  });
+
+  const points = new THREE.Points(geo, mat);
+  points.frustumCulled = false;
+  points.visible = false;
+  scene.add(points);
+
+  let mode: 'none' | 'rain' | 'snow' | 'dust' = 'none';
+  let elapsed = 0;
+
+  return {
+    setMode: (nextMode) => {
+      mode = nextMode;
+      if (mode === 'none') {
+        points.visible = false;
+        return;
+      }
+      points.visible = true;
+      if (mode === 'rain') {
+        mat.color.set('#cde3ff');
+        mat.size = 0.28;
+        mat.opacity = 0.68;
+      } else if (mode === 'snow') {
+        mat.color.set('#f8fbff');
+        mat.size = 0.52;
+        mat.opacity = 0.92;
+      } else {
+        // hot dust motes
+        mat.color.set('#f8d58d');
+        mat.size = 0.28;
+        mat.opacity = 0.4;
+      }
+    },
+    update: (dt, anchorX, anchorZ) => {
+      if (mode === 'none') return;
+      elapsed += dt;
+      const attr = geo.getAttribute('position') as THREE.BufferAttribute;
+      const arr = attr.array as Float32Array;
+      for (let i = 0; i < count; i++) {
+        const ix = i * 3;
+        const v = velocities[i];
+        if (mode === 'rain') {
+          arr[ix + 1] -= 42 * v * dt;
+          arr[ix] -= 3.5 * dt;
+        } else if (mode === 'snow') {
+          arr[ix + 1] -= 5.8 * v * dt;
+          arr[ix] += Math.sin(elapsed * 1.4 + i) * 1.6 * dt;
+          arr[ix + 2] += Math.cos(elapsed * 1.1 + i * 0.7) * 1.2 * dt;
+        } else {
+          // heat shimmer dust drifting softly upward/sideways
+          arr[ix] += 2.2 * v * dt;
+          arr[ix + 1] += Math.sin(elapsed * 0.9 + i) * 0.8 * dt;
+        }
+        if (arr[ix + 1] < 0) {
+          arr[ix + 1] = maxHeight;
+          arr[ix] = anchorX + (Math.random() - 0.5) * spreadX;
+          arr[ix + 2] = anchorZ + (Math.random() - 0.5) * spreadZ;
+        }
+        if (arr[ix] - anchorX > spreadX * 0.5) arr[ix] -= spreadX;
+        if (arr[ix] - anchorX < -spreadX * 0.5) arr[ix] += spreadX;
+        if (arr[ix + 2] - anchorZ > spreadZ * 0.5) arr[ix + 2] -= spreadZ;
+        if (arr[ix + 2] - anchorZ < -spreadZ * 0.5) arr[ix + 2] += spreadZ;
+      }
+      attr.needsUpdate = true;
+    },
+    dispose: () => {
+      scene.remove(points);
+      geo.dispose();
+      mat.dispose();
+    },
+  };
+}
+
+export interface PodiumDriverEntry {
+  name: string;
+  color: string;
+  accent?: string;
+  position: 1 | 2 | 3;
+  isPlayer: boolean;
+}
+
+export interface PodiumStageRig {
+  root: THREE.Group;
+  update: (dt: number, elapsed: number) => void;
+  dispose: () => void;
+}
+
+function buildTrophyMesh(
+  metalColor: string,
+  track: <T extends { dispose: () => void }>(item: T) => T
+): THREE.Group {
+  const g = new THREE.Group();
+  const metalMat = track(
+    new THREE.MeshPhysicalMaterial({
+      color: metalColor,
+      metalness: 0.95,
+      roughness: 0.14,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.08,
+    })
+  );
+  const baseMat = track(new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.4, metalness: 0.2 }));
+
+  // Wooden/marble pedestal base
+  const ped = new THREE.Mesh(track(new THREE.CylinderGeometry(0.16, 0.2, 0.12, 16)), baseMat);
+  ped.position.y = 0.06;
+  g.add(ped);
+
+  // Sculpted Lathe cup profile
+  const pts = [
+    new THREE.Vector2(0.0, 0.12),
+    new THREE.Vector2(0.13, 0.12),
+    new THREE.Vector2(0.09, 0.19),
+    new THREE.Vector2(0.045, 0.28),
+    new THREE.Vector2(0.065, 0.34),
+    new THREE.Vector2(0.16, 0.42),
+    new THREE.Vector2(0.22, 0.62),
+    new THREE.Vector2(0.24, 0.72),
+    new THREE.Vector2(0.2, 0.72),
+    new THREE.Vector2(0.17, 0.56),
+    new THREE.Vector2(0.0, 0.42),
+  ];
+  const cup = new THREE.Mesh(track(new THREE.LatheGeometry(pts, 20)), metalMat);
+  cup.castShadow = true;
+  g.add(cup);
+
+  // Twin curved handles
+  const handleGeo = track(new THREE.TorusGeometry(0.11, 0.018, 8, 16, Math.PI * 1.15));
+  for (const side of [-1, 1]) {
+    const h = new THREE.Mesh(handleGeo, metalMat);
+    h.position.set(side * 0.2, 0.57, 0);
+    h.rotation.z = side > 0 ? -Math.PI * 0.56 : Math.PI * 0.44;
+    g.add(h);
+  }
+  return g;
+}
+
+export function createPodiumStage(
+  scene: THREE.Scene,
+  maxAnisotropy: number,
+  entries: PodiumDriverEntry[]
+): PodiumStageRig {
+  const root = new THREE.Group();
+  root.position.set(0, 0, 0);
+  scene.add(root);
+
+  const disposables: { dispose: () => void }[] = [];
+  const track = <T extends { dispose: () => void }>(item: T): T => {
+    disposables.push(item);
+    return item;
+  };
+
+  // Grand stepped carpet platform
+  const platformMat = track(new THREE.MeshStandardMaterial({ color: '#141923', roughness: 0.72, metalness: 0.15 }));
+  const carpetMat = track(new THREE.MeshStandardMaterial({ color: '#8f1119', roughness: 0.9 }));
+  const goldTrimMat = track(
+    new THREE.MeshStandardMaterial({
+      color: '#facc15',
+      metalness: 0.85,
+      roughness: 0.22,
+      emissive: '#92400e',
+      emissiveIntensity: 0.25,
+    })
+  );
+
+  const basePlatform = new THREE.Mesh(track(new THREE.BoxGeometry(16, 0.36, 9.2)), platformMat);
+  basePlatform.position.set(0, 0.18, 0);
+  basePlatform.receiveShadow = true;
+  root.add(basePlatform);
+
+  const carpet = new THREE.Mesh(track(new THREE.BoxGeometry(14.8, 0.04, 7.8)), carpetMat);
+  carpet.position.set(0, 0.38, 0.2);
+  carpet.receiveShadow = true;
+  root.add(carpet);
+
+  const frontLed = new THREE.Mesh(track(new THREE.BoxGeometry(16.05, 0.08, 0.12)), goldTrimMat);
+  frontLed.position.set(0, 0.32, 4.62);
+  root.add(frontLed);
+
+  // Winner backdrop wall + team banner
+  const winner = entries.find((e) => e.position === 1) ?? entries[0];
+  const backdropTex = track(
+    createPodiumBackdropTexture(
+      winner?.name || 'CHAMPION',
+      winner?.color || '#e10600',
+      winner?.accent || '#facc15',
+      maxAnisotropy
+    )
+  );
+  const backdropWall = new THREE.Mesh(
+    track(new THREE.BoxGeometry(14.6, 5.6, 0.45)),
+    track(new THREE.MeshStandardMaterial({ color: '#0b0f17', roughness: 0.65, metalness: 0.2 }))
+  );
+  backdropWall.position.set(0, 3.16, -3.55);
+  backdropWall.castShadow = true;
+  root.add(backdropWall);
+
+  const banner = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(13.8, 5.0)),
+    track(new THREE.MeshStandardMaterial({ map: backdropTex, roughness: 0.45, metalness: 0.1 }))
+  );
+  banner.position.set(0, 3.18, -3.3);
+  root.add(banner);
+
+  // Truss pillars & celebratory warm spotlight bar
+  const trussMat = track(new THREE.MeshStandardMaterial({ color: '#1f2937', metalness: 0.72, roughness: 0.32 }));
+  for (const sx of [-7.2, 7.2]) {
+    const post = new THREE.Mesh(track(new THREE.BoxGeometry(0.45, 7.2, 0.45)), trussMat);
+    post.position.set(sx, 3.6, -2.9);
+    post.castShadow = true;
+    root.add(post);
+  }
+  const topBar = new THREE.Mesh(track(new THREE.BoxGeometry(15.2, 0.42, 0.42)), trussMat);
+  topBar.position.set(0, 7.05, -2.9);
+  root.add(topBar);
+
+  const lampMat = track(
+    new THREE.MeshStandardMaterial({ color: '#fffbeb', emissive: '#fde68a', emissiveIntensity: 2.0 })
+  );
+  const lampGeo = track(new THREE.SphereGeometry(0.24, 12, 10));
+  for (let i = -3; i <= 3; i++) {
+    const lamp = new THREE.Mesh(lampGeo, lampMat);
+    lamp.position.set(i * 2.0, 6.75, -2.7);
+    root.add(lamp);
+  }
+
+  // Dedicated warm celebratory spotlight on the podium
+  const podiumSpot = new THREE.PointLight('#ffe8a3', 38, 28, 1.35);
+  podiumSpot.position.set(0, 6.2, 2.4);
+  root.add(podiumSpot);
+
+  // P1 (center), P2 (left), P3 (right) tiered podium blocks + drivers + trophies + champagne!
+  const stepSpecs: {
+    place: 1 | 2 | 3;
+    x: number;
+    height: number;
+    accent: string;
+    trophyColor: string;
+  }[] = [
+    { place: 1, x: 0, height: 2.15, accent: '#facc15', trophyColor: '#f5b82e' },
+    { place: 2, x: -3.45, height: 1.45, accent: '#e2e8f0', trophyColor: '#d1d5db' },
+    { place: 3, x: 3.45, height: 1.0, accent: '#d97706', trophyColor: '#cd7f32' },
+  ];
+
+  interface AnimatedDriver {
+    group: THREE.Group;
+    rightArmPivot: THREE.Group;
+    leftArmPivot: THREE.Group;
+    baseY: number;
+    sprayOrigin: THREE.Vector3;
+    phase: number;
+  }
+
+  const animatedDrivers: AnimatedDriver[] = [];
+  const darkMat = track(new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.72 }));
+  const bootMat = track(new THREE.MeshStandardMaterial({ color: '#0b0e14', roughness: 0.5 }));
+  const visorMat = track(
+    new THREE.MeshPhysicalMaterial({
+      color: '#0b101b',
+      metalness: 0.85,
+      roughness: 0.1,
+      clearcoat: 1.0,
+    })
+  );
+  const bottleMat = track(
+    new THREE.MeshPhysicalMaterial({
+      color: '#14532d',
+      metalness: 0.15,
+      roughness: 0.18,
+      clearcoat: 1.0,
+    })
+  );
+  const foilMat = track(new THREE.MeshStandardMaterial({ color: '#facc15', metalness: 0.9, roughness: 0.2 }));
+
+  stepSpecs.forEach((spec, idx) => {
+    const entry = entries.find((e) => e.position === spec.place);
+    const blockTex = track(createPodiumNumberTexture(spec.place, spec.accent, maxAnisotropy));
+
+    const blockMat = track(new THREE.MeshStandardMaterial({ color: '#181e29', roughness: 0.52, metalness: 0.25 }));
+    const block = new THREE.Mesh(track(new THREE.BoxGeometry(2.85, spec.height, 2.35)), blockMat);
+    block.position.set(spec.x, 0.36 + spec.height / 2, 0.15);
+    block.castShadow = true;
+    block.receiveShadow = true;
+    root.add(block);
+
+    const trim = new THREE.Mesh(
+      track(new THREE.BoxGeometry(2.92, 0.1, 2.42)),
+      track(new THREE.MeshStandardMaterial({ color: spec.accent, metalness: 0.82, roughness: 0.22 }))
+    );
+    trim.position.set(spec.x, 0.36 + spec.height - 0.05, 0.15);
+    root.add(trim);
+
+    const plaque = new THREE.Mesh(
+      track(new THREE.PlaneGeometry(Math.min(1.65, spec.height * 0.92), Math.min(1.65, spec.height * 0.92))),
+      track(new THREE.MeshStandardMaterial({ map: blockTex, roughness: 0.35, metalness: 0.1 }))
+    );
+    plaque.position.set(spec.x, 0.36 + spec.height / 2, 1.34);
+    root.add(plaque);
+
+    if (!entry) return;
+
+    // Driver composite figure grounded flush on top of their podium block
+    const suitMat = track(new THREE.MeshStandardMaterial({ color: entry.color, roughness: 0.55, metalness: 0.1 }));
+    const stripeMat = track(
+      new THREE.MeshStandardMaterial({ color: entry.accent || '#f8fafc', roughness: 0.45, metalness: 0.2 })
+    );
+    const helmetMat = track(
+      new THREE.MeshPhysicalMaterial({
+        color: entry.isPlayer ? '#f8fafc' : entry.color,
+        metalness: 0.25,
+        roughness: 0.18,
+        clearcoat: 1.0,
+      })
+    );
+
+    const driver = new THREE.Group();
+    const baseY = 0.36 + spec.height;
+    driver.position.set(spec.x, baseY, 0.15);
+
+    // Legs & boots
+    for (const sx of [-0.18, 0.18]) {
+      const boot = new THREE.Mesh(track(new THREE.BoxGeometry(0.18, 0.12, 0.32)), bootMat);
+      boot.position.set(sx, 0.06, 0.05);
+      driver.add(boot);
+
+      const leg = new THREE.Mesh(track(new THREE.CylinderGeometry(0.1, 0.09, 0.78, 12)), suitMat);
+      leg.position.set(sx, 0.5, 0);
+      leg.castShadow = true;
+      driver.add(leg);
+    }
+
+    // Torso & belt & chest livery band
+    const torso = new THREE.Mesh(track(new THREE.BoxGeometry(0.62, 0.74, 0.34)), suitMat);
+    torso.position.set(0, 1.24, 0);
+    torso.castShadow = true;
+    driver.add(torso);
+
+    const chestBand = new THREE.Mesh(track(new THREE.BoxGeometry(0.64, 0.18, 0.36)), stripeMat);
+    chestBand.position.set(0, 1.38, 0);
+    driver.add(chestBand);
+
+    const belt = new THREE.Mesh(track(new THREE.BoxGeometry(0.64, 0.08, 0.36)), darkMat);
+    belt.position.set(0, 0.9, 0);
+    driver.add(belt);
+
+    // Helmet + reflective visor
+    const helmet = new THREE.Mesh(track(new THREE.SphereGeometry(0.26, 20, 16)), helmetMat);
+    helmet.position.set(0, 1.88, 0.02);
+    helmet.castShadow = true;
+    driver.add(helmet);
+
+    const visor = new THREE.Mesh(track(new THREE.BoxGeometry(0.36, 0.14, 0.14)), visorMat);
+    visor.position.set(0, 1.88, 0.22);
+    driver.add(visor);
+
+    // RIGHT ARM — Holding the Gold / Silver / Bronze Trophy Award UP in celebration!
+    const rightArmPivot = new THREE.Group();
+    rightArmPivot.position.set(-0.4, 1.52, 0.04);
+    const rArm = new THREE.Mesh(track(new THREE.CylinderGeometry(0.085, 0.075, 0.66, 10)), suitMat);
+    rArm.position.set(-0.08, 0.32, 0.1);
+    rArm.rotation.z = 0.22;
+    rArm.rotation.x = 0.28;
+    rightArmPivot.add(rArm);
+
+    const rGlove = new THREE.Mesh(track(new THREE.SphereGeometry(0.09, 10, 8)), bootMat);
+    rGlove.position.set(-0.15, 0.64, 0.18);
+    rightArmPivot.add(rGlove);
+
+    const trophy = buildTrophyMesh(spec.trophyColor, track);
+    trophy.position.set(-0.15, 0.66, 0.18);
+    trophy.scale.setScalar(spec.place === 1 ? 1.15 : 0.96);
+    rightArmPivot.add(trophy);
+    driver.add(rightArmPivot);
+
+    // LEFT ARM — Holding Champagne Bottle tilted out spraying fizzy foam!
+    const leftArmPivot = new THREE.Group();
+    leftArmPivot.position.set(0.4, 1.44, 0.12);
+    const lArm = new THREE.Mesh(track(new THREE.CylinderGeometry(0.085, 0.075, 0.56, 10)), suitMat);
+    lArm.position.set(0.14, 0.14, 0.18);
+    lArm.rotation.z = -0.45;
+    lArm.rotation.x = 0.85;
+    leftArmPivot.add(lArm);
+
+    const bottleGroup = new THREE.Group();
+    bottleGroup.position.set(0.28, 0.28, 0.4);
+    bottleGroup.rotation.x = 0.95;
+    bottleGroup.rotation.z = -0.25;
+    const body = new THREE.Mesh(track(new THREE.CylinderGeometry(0.085, 0.09, 0.34, 12)), bottleMat);
+    bottleGroup.add(body);
+    const neck = new THREE.Mesh(track(new THREE.CylinderGeometry(0.032, 0.082, 0.2, 12)), bottleMat);
+    neck.position.y = 0.26;
+    bottleGroup.add(neck);
+    const foil = new THREE.Mesh(track(new THREE.CylinderGeometry(0.036, 0.044, 0.1, 12)), foilMat);
+    foil.position.y = 0.34;
+    bottleGroup.add(foil);
+    leftArmPivot.add(bottleGroup);
+    driver.add(leftArmPivot);
+
+    root.add(driver);
+    animatedDrivers.push({
+      group: driver,
+      rightArmPivot,
+      leftArmPivot,
+      baseY,
+      sprayOrigin: new THREE.Vector3(spec.x + 0.72, baseY + 1.88, 0.92),
+      phase: idx * 2.1,
+    });
+  });
+
+  // Animated Champagne Spray Foam Particles arcing from each driver's bottle!
+  const foamPerDriver = 140;
+  const foamTotal = Math.max(1, animatedDrivers.length) * foamPerDriver;
+  const foamPos = new Float32Array(foamTotal * 3);
+  const foamVel = new Float32Array(foamTotal * 3);
+  const foamAge = new Float32Array(foamTotal);
+  const foamLife = new Float32Array(foamTotal);
+
+  const resetFoamParticle = (idx: number, origin: THREE.Vector3, driverIdx: number) => {
+    const p = idx * 3;
+    foamPos[p] = origin.x;
+    foamPos[p + 1] = origin.y;
+    foamPos[p + 2] = origin.z;
+    const spread = 0.95;
+    const dirX = driverIdx === 1 ? -0.9 : driverIdx === 2 ? 0.9 : (Math.random() - 0.5) * 1.4;
+    foamVel[p] = dirX + (Math.random() - 0.5) * spread;
+    foamVel[p + 1] = 3.6 + Math.random() * 2.8;
+    foamVel[p + 2] = 2.6 + Math.random() * 2.2;
+    foamAge[idx] = Math.random() * 0.6;
+    foamLife[idx] = 0.85 + Math.random() * 0.75;
+  };
+
+  animatedDrivers.forEach((ad, dIdx) => {
+    for (let i = 0; i < foamPerDriver; i++) {
+      const idx = dIdx * foamPerDriver + i;
+      resetFoamParticle(idx, ad.sprayOrigin, dIdx);
+      // Stagger initial positions along arc so spray looks alive on frame 1
+      const t = Math.random() * 0.9;
+      const p = idx * 3;
+      foamPos[p] += foamVel[p] * t;
+      foamPos[p + 1] += foamVel[p + 1] * t - 0.5 * 6.8 * t * t;
+      foamPos[p + 2] += foamVel[p + 2] * t;
+      foamAge[idx] = t;
+    }
+  });
+
+  const foamGeo = track(new THREE.BufferGeometry());
+  foamGeo.setAttribute('position', new THREE.BufferAttribute(foamPos, 3));
+  const foamMat = track(
+    new THREE.PointsMaterial({
+      color: '#fffdf2',
+      size: 0.22,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+    })
+  );
+  const foamPoints = new THREE.Points(foamGeo, foamMat);
+  foamPoints.frustumCulled = false;
+  root.add(foamPoints);
+
+  // Celebratory falling confetti across the stage
+  const confettiCount = 260;
+  const confPos = new Float32Array(confettiCount * 3);
+  const confCol = new Float32Array(confettiCount * 3);
+  const confPalette = [
+    new THREE.Color('#facc15'),
+    new THREE.Color('#f8fafc'),
+    new THREE.Color('#e10600'),
+    new THREE.Color('#38bdf8'),
+    new THREE.Color('#fb923c'),
+  ];
+  for (let i = 0; i < confettiCount; i++) {
+    confPos[i * 3] = (Math.random() - 0.5) * 15;
+    confPos[i * 3 + 1] = 1.0 + Math.random() * 8.0;
+    confPos[i * 3 + 2] = (Math.random() - 0.5) * 8.5;
+    const c = confPalette[i % confPalette.length];
+    confCol[i * 3] = c.r;
+    confCol[i * 3 + 1] = c.g;
+    confCol[i * 3 + 2] = c.b;
+  }
+  const confGeo = track(new THREE.BufferGeometry());
+  confGeo.setAttribute('position', new THREE.BufferAttribute(confPos, 3));
+  confGeo.setAttribute('color', new THREE.BufferAttribute(confCol, 3));
+  const confMat = track(
+    new THREE.PointsMaterial({
+      size: 0.26,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.95,
+      depthWrite: false,
+    })
+  );
+  const confPoints = new THREE.Points(confGeo, confMat);
+  confPoints.frustumCulled = false;
+  root.add(confPoints);
+
+  return {
+    root,
+    update: (dt: number, elapsed: number) => {
+      // Drivers cheer: bounce slightly, raise trophy in right hand, shake champagne bottle!
+      animatedDrivers.forEach((ad, dIdx) => {
+        ad.group.position.y = ad.baseY + Math.abs(Math.sin(elapsed * 3.1 + ad.phase)) * 0.08;
+        ad.rightArmPivot.rotation.x = -0.18 + Math.sin(elapsed * 3.8 + ad.phase) * 0.16;
+        ad.rightArmPivot.rotation.z = Math.sin(elapsed * 2.2 + ad.phase) * 0.08;
+        ad.leftArmPivot.rotation.x = Math.sin(elapsed * 7.5 + ad.phase) * 0.14;
+        ad.leftArmPivot.rotation.y = Math.sin(elapsed * 1.9 + ad.phase) * 0.26;
+
+        // Update champagne particles belonging to this driver
+        const posArr = (foamGeo.getAttribute('position') as THREE.BufferAttribute).array as Float32Array;
+        for (let i = 0; i < foamPerDriver; i++) {
+          const idx = dIdx * foamPerDriver + i;
+          foamAge[idx] += dt;
+          if (foamAge[idx] >= foamLife[idx]) {
+            resetFoamParticle(idx, ad.sprayOrigin, dIdx);
+          } else {
+            const p = idx * 3;
+            foamVel[p + 1] -= 6.8 * dt;
+            posArr[p] += foamVel[p] * dt;
+            posArr[p + 1] += foamVel[p + 1] * dt;
+            posArr[p + 2] += foamVel[p + 2] * dt;
+          }
+        }
+      });
+      (foamGeo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+
+      // Confetti gently drifts down
+      const cArr = (confGeo.getAttribute('position') as THREE.BufferAttribute).array as Float32Array;
+      for (let i = 0; i < confettiCount; i++) {
+        const ix = i * 3;
+        cArr[ix + 1] -= (1.1 + (i % 4) * 0.2) * dt;
+        cArr[ix] += Math.sin(elapsed * 1.6 + i) * 0.65 * dt;
+        if (cArr[ix + 1] < 0.45) {
+          cArr[ix + 1] = 8.8;
+          cArr[ix] = (Math.random() - 0.5) * 15;
+        }
+      }
+      (confGeo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+
+      // Gentle spotlight shimmer
+      podiumSpot.intensity = 36 + Math.sin(elapsed * 4.2) * 5;
     },
     dispose: () => {
       scene.remove(root);

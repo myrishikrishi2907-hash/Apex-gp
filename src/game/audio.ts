@@ -210,6 +210,50 @@ export class RaceAudio {
     window.setTimeout(() => this.beep(1046.5, 130, 'triangle', 0.07), 75);
   }
 
+  public playChampagnePop(): void {
+    if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
+    try {
+      const now = this.ctx.currentTime;
+      // Crisp cork pop
+      const popOsc = this.ctx.createOscillator();
+      const popGain = this.ctx.createGain();
+      popOsc.type = 'sine';
+      popOsc.frequency.setValueAtTime(240, now);
+      popOsc.frequency.exponentialRampToValueAtTime(680, now + 0.04);
+      popOsc.frequency.exponentialRampToValueAtTime(140, now + 0.11);
+      popGain.gain.setValueAtTime(0.001, now);
+      popGain.gain.linearRampToValueAtTime(0.18, now + 0.01);
+      popGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.13);
+      popOsc.connect(popGain);
+      popGain.connect(this.ctx.destination);
+      popOsc.start(now);
+      popOsc.stop(now + 0.15);
+
+      // Fizzy spray hiss
+      const dur = 1.4;
+      const buf = this.ctx.createBuffer(1, Math.floor(this.ctx.sampleRate * dur), this.ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < data.length; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'highpass';
+      filter.frequency.value = 3200;
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.001, now + 0.05);
+      gain.gain.linearRampToValueAtTime(0.055, now + 0.12);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.ctx.destination);
+      src.start(now + 0.05);
+    } catch {
+      // Audio playback errors are safely ignored
+    }
+  }
+
   public dispose(): void {
     try {
       this.engineOsc?.stop();

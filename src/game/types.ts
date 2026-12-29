@@ -14,6 +14,262 @@ export type TrackMode = 'normal' | 'custom';
 
 export type Difficulty = 'rookie' | 'pro' | 'legend';
 
+export type WeatherId = 'pleasant' | 'hot' | 'wet' | 'sunset' | 'fog' | 'night' | 'snow';
+
+export interface WeatherConfig {
+  id: WeatherId;
+  label: string;
+  tempLabel: string;
+  description: string;
+  gripMult: number;
+  wetTyreBonus: number;
+  tyreWearMult: number;
+  skyTop: string;
+  skyMid: string;
+  skyHorizon: string;
+  skyGround: string;
+  fogColor: string;
+  fogDensity: number;
+  hemiSky: string;
+  hemiGround: string;
+  hemiIntensity: number;
+  keyColor: string;
+  keyIntensity: number;
+  rimColor: string;
+  rimIntensity: number;
+  exposure: number;
+  hillColor: string;
+  roadRoughness: number;
+  roadMetalness: number;
+  pitColor: string;
+  wetSheen: boolean;
+  particleType: 'none' | 'rain' | 'snow' | 'dust';
+  swatch: string;
+}
+
+export const WEATHER_LIST: WeatherId[] = [
+  'pleasant',
+  'hot',
+  'wet',
+  'sunset',
+  'fog',
+  'night',
+  'snow',
+];
+
+export const WEATHER_CONFIGS: Record<WeatherId, WeatherConfig> = {
+  pleasant: {
+    id: 'pleasant',
+    label: 'Pleasant',
+    tempLabel: '22°C',
+    description: 'Clear sky, dry grip',
+    gripMult: 1.0,
+    wetTyreBonus: 0,
+    tyreWearMult: 1.0,
+    skyTop: '#1e4f8a',
+    skyMid: '#4a89c7',
+    skyHorizon: '#9ec5e6',
+    skyGround: '#c8dce8',
+    fogColor: '#b9d6ee',
+    fogDensity: 0.00145,
+    hemiSky: '#bfe0ff',
+    hemiGround: '#315938',
+    hemiIntensity: 0.92,
+    keyColor: '#fff2d9',
+    keyIntensity: 2.2,
+    rimColor: '#b0d4ff',
+    rimIntensity: 0.65,
+    exposure: 1.08,
+    hillColor: '#396f45',
+    roadRoughness: 0.88,
+    roadMetalness: 0.06,
+    pitColor: '#434852',
+    wetSheen: false,
+    particleType: 'none',
+    swatch: '#38bdf8',
+  },
+  hot: {
+    id: 'hot',
+    label: 'Hot',
+    tempLabel: '41°C',
+    description: 'Baked asphalt, faster wear',
+    gripMult: 1.02,
+    wetTyreBonus: -0.04,
+    tyreWearMult: 1.32,
+    skyTop: '#1f5c99',
+    skyMid: '#68a4d4',
+    skyHorizon: '#f2d39c',
+    skyGround: '#e6c88e',
+    fogColor: '#edd7ad',
+    fogDensity: 0.00175,
+    hemiSky: '#ffe7be',
+    hemiGround: '#6b5e36',
+    hemiIntensity: 0.98,
+    keyColor: '#ffdda0',
+    keyIntensity: 2.55,
+    rimColor: '#ffd2a1',
+    rimIntensity: 0.55,
+    exposure: 1.14,
+    hillColor: '#6f7342',
+    roadRoughness: 0.94,
+    roadMetalness: 0.04,
+    pitColor: '#565049',
+    wetSheen: false,
+    particleType: 'dust',
+    swatch: '#f59e0b',
+  },
+  wet: {
+    id: 'wet',
+    label: 'Wet',
+    tempLabel: '14°C',
+    description: 'Rain puddles, slick track',
+    gripMult: 0.86,
+    wetTyreBonus: 0.14,
+    tyreWearMult: 0.84,
+    skyTop: '#1e293b',
+    skyMid: '#3f5066',
+    skyHorizon: '#6f8196',
+    skyGround: '#546476',
+    fogColor: '#64748b',
+    fogDensity: 0.00265,
+    hemiSky: '#9fb4cb',
+    hemiGround: '#24352f',
+    hemiIntensity: 0.82,
+    keyColor: '#d7e5f5',
+    keyIntensity: 1.25,
+    rimColor: '#94b8dc',
+    rimIntensity: 0.72,
+    exposure: 1.0,
+    hillColor: '#284735',
+    roadRoughness: 0.24,
+    roadMetalness: 0.28,
+    pitColor: '#272f3a',
+    wetSheen: true,
+    particleType: 'rain',
+    swatch: '#0ea5e9',
+  },
+  sunset: {
+    id: 'sunset',
+    label: 'Sunset',
+    tempLabel: '19°C',
+    description: 'Golden dusk glow',
+    gripMult: 0.98,
+    wetTyreBonus: 0,
+    tyreWearMult: 0.96,
+    skyTop: '#24204c',
+    skyMid: '#8a3e5e',
+    skyHorizon: '#f28b50',
+    skyGround: '#d46b4b',
+    fogColor: '#cc7a5c',
+    fogDensity: 0.0019,
+    hemiSky: '#f59e7a',
+    hemiGround: '#3d2f2b',
+    hemiIntensity: 0.86,
+    keyColor: '#ff9d5c',
+    keyIntensity: 2.15,
+    rimColor: '#9a7fd4',
+    rimIntensity: 0.75,
+    exposure: 1.06,
+    hillColor: '#4c4637',
+    roadRoughness: 0.78,
+    roadMetalness: 0.1,
+    pitColor: '#443d41',
+    wetSheen: false,
+    particleType: 'none',
+    swatch: '#fb7185',
+  },
+  fog: {
+    id: 'fog',
+    label: 'Foggy',
+    tempLabel: '11°C',
+    description: 'Dense mist, cool tarmac',
+    gripMult: 0.93,
+    wetTyreBonus: 0.05,
+    tyreWearMult: 0.9,
+    skyTop: '#64748b',
+    skyMid: '#94a3b8',
+    skyHorizon: '#cbd5e1',
+    skyGround: '#aebbc9',
+    fogColor: '#bcc7d4',
+    fogDensity: 0.0058,
+    hemiSky: '#dce6f0',
+    hemiGround: '#42524c',
+    hemiIntensity: 0.95,
+    keyColor: '#e2e8f0',
+    keyIntensity: 1.05,
+    rimColor: '#cbd5e1',
+    rimIntensity: 0.6,
+    exposure: 1.0,
+    hillColor: '#566963',
+    roadRoughness: 0.68,
+    roadMetalness: 0.12,
+    pitColor: '#555d66',
+    wetSheen: false,
+    particleType: 'none',
+    swatch: '#94a3b8',
+  },
+  night: {
+    id: 'night',
+    label: 'Night',
+    tempLabel: '16°C',
+    description: 'Floodlit midnight GP',
+    gripMult: 1.01,
+    wetTyreBonus: 0,
+    tyreWearMult: 0.9,
+    skyTop: '#040814',
+    skyMid: '#0c1830',
+    skyHorizon: '#1c2f4f',
+    skyGround: '#132036',
+    fogColor: '#132038',
+    fogDensity: 0.0021,
+    hemiSky: '#7ea2d4',
+    hemiGround: '#162426',
+    hemiIntensity: 0.85,
+    keyColor: '#d9ecff',
+    keyIntensity: 1.75,
+    rimColor: '#60a5fa',
+    rimIntensity: 0.95,
+    exposure: 1.12,
+    hillColor: '#1a2c2b',
+    roadRoughness: 0.42,
+    roadMetalness: 0.18,
+    pitColor: '#1e2430',
+    wetSheen: true,
+    particleType: 'none',
+    swatch: '#6366f1',
+  },
+  snow: {
+    id: 'snow',
+    label: 'Snow',
+    tempLabel: '-3°C',
+    description: 'Frosted tarmac, icy grip',
+    gripMult: 0.82,
+    wetTyreBonus: 0.14,
+    tyreWearMult: 0.8,
+    skyTop: '#6e849e',
+    skyMid: '#a9bccf',
+    skyHorizon: '#e2ebf3',
+    skyGround: '#d5e0ea',
+    fogColor: '#dbe5ef',
+    fogDensity: 0.00285,
+    hemiSky: '#eef5fb',
+    hemiGround: '#9fb4c7',
+    hemiIntensity: 1.1,
+    keyColor: '#f2f7ff',
+    keyIntensity: 1.55,
+    rimColor: '#bae6fd',
+    rimIntensity: 0.72,
+    exposure: 1.06,
+    hillColor: '#b7c9d9',
+    roadRoughness: 0.56,
+    roadMetalness: 0.14,
+    pitColor: '#6b7685',
+    wetSheen: false,
+    particleType: 'snow',
+    swatch: '#e0f2fe',
+  },
+};
+
 export interface DifficultyConfig {
   id: Difficulty;
   label: string;
@@ -825,6 +1081,7 @@ export interface HudSnapshot {
   lap: number;
   totalLaps: number;
   difficulty: Difficulty;
+  weather: WeatherId;
   trackMode: TrackMode;
   team: TeamConfig;
   position: number;

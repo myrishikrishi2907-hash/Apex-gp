@@ -8,12 +8,20 @@ import {
   Camera,
   ChevronDown,
   ChevronUp,
+  CloudFog,
+  CloudRain,
+  Flame,
   Map as MapIcon,
   Minus,
+  Moon,
   Pencil,
   Play,
   Plus,
   RotateCcw,
+  Snowflake,
+  Sun,
+  Sunset,
+  Trophy,
   Volume2,
   VolumeX,
   Wind,
@@ -40,14 +48,36 @@ import {
   RIVAL_CONFIGS,
   STARTING_CASH,
   TYRE_CATALOG,
+  WEATHER_CONFIGS,
+  WEATHER_LIST,
   type Difficulty,
   type HudSnapshot,
   type TrackMeta,
   type TrackMode,
   type TrackWaypoint,
+  type WeatherId,
 } from './game/types';
 
 const DIFFICULTY_LIST: Difficulty[] = ['rookie', 'pro', 'legend'];
+
+function WeatherIcon({ id, className = 'w-3.5 h-3.5' }: { id: WeatherId; className?: string }) {
+  switch (id) {
+    case 'pleasant':
+      return <Sun className={className} />;
+    case 'hot':
+      return <Flame className={className} />;
+    case 'wet':
+      return <CloudRain className={className} />;
+    case 'sunset':
+      return <Sunset className={className} />;
+    case 'fog':
+      return <CloudFog className={className} />;
+    case 'night':
+      return <Moon className={className} />;
+    case 'snow':
+      return <Snowflake className={className} />;
+  }
+}
 
 function formatRaceTime(ms: number): string {
   const clamped = Math.max(0, ms);
@@ -65,6 +95,7 @@ const INITIAL_HUD: HudSnapshot = {
   lap: 1,
   totalLaps: DEFAULT_LAPS,
   difficulty: 'pro',
+  weather: 'pleasant',
   trackMode: 'normal',
   team: { ...DEFAULT_TEAM_CONFIG },
   position: 1,
@@ -129,6 +160,7 @@ export default function App() {
   const [trackBuilderOpen, setTrackBuilderOpen] = useState(false);
   const [customDraftPoints, setCustomDraftPoints] = useState<TrackWaypoint[]>(DEFAULT_CUSTOM_WAYPOINTS);
   const [webglError, setWebglError] = useState(false);
+  const [showFullResults, setShowFullResults] = useState(false);
 
   const syncTrackVisuals = () => {
     const engine = engineRef.current;
@@ -358,6 +390,14 @@ export default function App() {
               </span>
             </div>
 
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-slate-400">Climate</span>
+              <span className="flex items-center gap-1 font-mono-num text-slate-200">
+                <WeatherIcon id={hud.weather} className="w-3 h-3 shrink-0" />
+                {WEATHER_CONFIGS[hud.weather].label} · {WEATHER_CONFIGS[hud.weather].tempLabel}
+              </span>
+            </div>
+
             {hud.handbrakeActive && (
               <div className="text-[10px] font-mono-num font-bold text-amber-300 text-right">
                 HANDBRAKE [SPACE]
@@ -472,12 +512,15 @@ export default function App() {
         </div>
       )}
 
-      {/* Top-Right Minimap (hidden while Garage panel is open) */}
-      {!webglError && hud.phase !== 'garage' && trackOutline.length > 0 && (
-        <div className="pointer-events-none hidden sm:block absolute top-4 right-4 z-10">
-          <Minimap outline={trackOutline} meta={trackMeta} cars={hud.minimapCars} />
-        </div>
-      )}
+      {/* Top-Right Minimap (hidden while Garage panel or Podium ceremony is open) */}
+      {!webglError &&
+        hud.phase !== 'garage' &&
+        !(hud.phase === 'finished' && hud.position <= 3) &&
+        trackOutline.length > 0 && (
+          <div className="pointer-events-none hidden sm:block absolute top-4 right-4 z-10">
+            <Minimap outline={trackOutline} meta={trackMeta} cars={hud.minimapCars} />
+          </div>
+        )}
 
       {/* Garage & Dealership Panel (live 3D preview on the pit box & crew) */}
       {!webglError && hud.phase === 'garage' && (
@@ -627,6 +670,38 @@ export default function App() {
                         }`}
                       >
                         {DIFFICULTY_CONFIGS[lvl].label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Climate / Weather Selector (7 climates with dynamic track textures) */}
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-[11px] font-medium text-slate-300">Climate / Weather</span>
+                  <span className="text-[11px] text-slate-400">
+                    {WEATHER_CONFIGS[hud.weather].tempLabel} · {WEATHER_CONFIGS[hud.weather].description}
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 sm:grid-cols-7 gap-1">
+                  {WEATHER_LIST.map((wid) => {
+                    const cfg = WEATHER_CONFIGS[wid];
+                    const active = hud.weather === wid;
+                    return (
+                      <button
+                        key={wid}
+                        type="button"
+                        onClick={() => engineRef.current?.setWeather(wid)}
+                        className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-lg border text-[10px] font-semibold transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-sky-500/22 border-sky-400 text-white'
+                            : 'bg-black/45 border-white/10 text-slate-400 hover:text-white hover:bg-white/8'
+                        }`}
+                        title={`${cfg.label} (${cfg.tempLabel}) — ${cfg.description}`}
+                      >
+                        <WeatherIcon id={wid} className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate max-w-full">{cfg.label}</span>
                       </button>
                     );
                   })}
@@ -829,13 +904,132 @@ export default function App() {
         </div>
       )}
 
-      {/* Race Finish Checkered Flag Overlay */}
-      {!webglError && hud.phase === 'finished' && (
+      {/* Race Finish: 3D Podium Celebration Bar (P1–P3) or Checkered Flag Card (P4+) */}
+      {!webglError && hud.phase === 'finished' && hud.position <= 3 && !showFullResults && (
+        <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-between py-5 px-4">
+          <div className="mt-12 px-5 py-2 rounded-xl bg-[#0b0f17]/88 border border-amber-400/55 shadow-xl flex items-center gap-2.5">
+            <Trophy
+              className={`w-5 h-5 ${
+                hud.position === 1
+                  ? 'text-yellow-400'
+                  : hud.position === 2
+                  ? 'text-slate-200'
+                  : 'text-amber-500'
+              }`}
+            />
+            <div className="text-center">
+              <div className="text-[10px] font-mono-num font-bold tracking-wider uppercase text-amber-300">
+                Podium Celebration · Champagne Ceremony
+              </div>
+              <div className="font-display text-xl font-extrabold text-white leading-tight">
+                {hud.position === 1
+                  ? 'P1 Champion · Gold Trophy'
+                  : hud.position === 2
+                  ? 'P2 Runner-Up · Silver Trophy'
+                  : 'P3 Podium · Bronze Trophy'}
+              </div>
+            </div>
+          </div>
+
+          <div className="pointer-events-auto w-full max-w-2xl bg-[#0b0f17]/92 border border-amber-400/40 rounded-2xl p-4 shadow-2xl mb-10">
+            <div className="grid grid-cols-3 gap-2 mb-3">
+              {hud.results.slice(0, 3).map((entry) => (
+                <div
+                  key={entry.name}
+                  className={`flex items-center gap-2 px-2.5 py-2 rounded-lg border text-xs ${
+                    entry.isPlayer
+                      ? 'bg-amber-400/15 border-amber-400/60 text-white font-bold'
+                      : 'bg-black/40 border-white/10 text-slate-200'
+                  }`}
+                >
+                  <span
+                    className={`font-mono-num font-extrabold shrink-0 ${
+                      entry.position === 1
+                        ? 'text-yellow-400'
+                        : entry.position === 2
+                        ? 'text-slate-200'
+                        : 'text-amber-500'
+                    }`}
+                  >
+                    P{entry.position}
+                  </span>
+                  <span
+                    className="w-2.5 h-2.5 rounded-sm shrink-0"
+                    style={{ backgroundColor: entry.color }}
+                  />
+                  <span className="truncate">{entry.name}</span>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {hud.lastPayout && (
+                <div className="flex items-center gap-2 text-xs font-mono-num">
+                  <span className="text-emerald-400 font-extrabold text-sm">
+                    +{formatMoney(hud.lastPayout.totalEarned)}
+                  </span>
+                  <span className="text-slate-400">
+                    Bal {formatMoney(hud.lastPayout.newBalance)}
+                  </span>
+                  <span className="text-slate-500 hidden sm:inline">
+                    · {WEATHER_CONFIGS[hud.weather].label}
+                  </span>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-1.5 ml-auto">
+                <button
+                  type="button"
+                  onClick={() => setShowFullResults(true)}
+                  className="px-3 py-2 text-xs font-medium text-amber-200 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Full Results
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowFullResults(false);
+                    engineRef.current?.startRace();
+                  }}
+                  className="flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#e10600] hover:bg-[#c20500] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Race Again
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowFullResults(false);
+                    handleOpenTrackBuilder();
+                  }}
+                  className="flex items-center gap-1 px-3 py-2 text-xs font-medium text-emerald-200 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <MapIcon className="w-3.5 h-3.5" />
+                  Tracks
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowFullResults(false);
+                    engineRef.current?.openGarage();
+                  }}
+                  className="flex items-center gap-1 px-3 py-2 text-xs font-medium text-slate-200 bg-white/10 hover:bg-white/15 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Wrench className="w-3.5 h-3.5" />
+                  Garage
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {!webglError && hud.phase === 'finished' && (hud.position > 3 || showFullResults) && (
         <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/55 p-4">
           <div className="w-full max-w-md bg-[#0e1118]/95 border border-white/15 rounded-2xl p-6 shadow-2xl">
             <div className="text-center mb-4">
               <div className="font-mono-num text-xs text-slate-400 mb-1">
-                Checkered Flag · {hud.totalLaps} {hud.totalLaps === 1 ? 'Lap' : 'Laps'} · {DIFFICULTY_CONFIGS[hud.difficulty].label} · {hud.trackMode === 'custom' ? 'Own Track' : 'Normal Track'}
+                Checkered Flag · {hud.totalLaps} {hud.totalLaps === 1 ? 'Lap' : 'Laps'} · {DIFFICULTY_CONFIGS[hud.difficulty].label} · {WEATHER_CONFIGS[hud.weather].label}
               </div>
               <h2 className="font-display text-3xl font-extrabold text-white">
                 Finished P{hud.position}
@@ -899,9 +1093,22 @@ export default function App() {
             </div>
 
             <div className="flex flex-wrap items-center justify-center gap-2">
+              {hud.position <= 3 && (
+                <button
+                  type="button"
+                  onClick={() => setShowFullResults(false)}
+                  className="flex items-center gap-1.5 px-3.5 py-2.5 text-sm font-medium text-amber-200 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Trophy className="w-4 h-4" />
+                  Back to Podium
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => engineRef.current?.startRace()}
+                onClick={() => {
+                  setShowFullResults(false);
+                  engineRef.current?.startRace();
+                }}
                 className="flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#e10600] hover:bg-[#c20500] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <RotateCcw className="w-4 h-4" />
@@ -909,7 +1116,10 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={handleOpenTrackBuilder}
+                onClick={() => {
+                  setShowFullResults(false);
+                  handleOpenTrackBuilder();
+                }}
                 className="flex items-center gap-1.5 px-3.5 py-2.5 text-sm font-medium text-emerald-200 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <MapIcon className="w-4 h-4" />
@@ -917,7 +1127,10 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => engineRef.current?.openGarage()}
+                onClick={() => {
+                  setShowFullResults(false);
+                  engineRef.current?.openGarage();
+                }}
                 className="flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium text-slate-200 bg-white/10 hover:bg-white/15 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Wrench className="w-4 h-4" />

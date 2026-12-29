@@ -7,9 +7,15 @@ import {
   createF1CarMesh,
   createPitCrew,
   createPitTagSprite,
+  createPodiumStage,
+  createWeatherParticles,
   type CircuitBuild,
+  type CircuitEnvBuild,
   type F1CarRig,
   type PitCrewRig,
+  type PodiumDriverEntry,
+  type PodiumStageRig,
+  type WeatherParticlesRig,
 } from './models';
 import { createContactShadowTexture } from './textures';
 import {
@@ -41,6 +47,7 @@ import {
   STARTING_CASH,
   TRACK_WAYPOINTS,
   TYRE_CATALOG,
+  WEATHER_CONFIGS,
   type AccessorySlot,
   type CameraMode,
   type Difficulty,
@@ -54,6 +61,7 @@ import {
   type TrackMode,
   type TrackWaypoint,
   type TyreId,
+  type WeatherId,
 } from './types';
 
 const BEST_LAP_STORAGE_KEY = 'apex_gp_3d_best_lap_ms';
@@ -142,8 +150,13 @@ export class F1GameEngine {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private keyLight: THREE.DirectionalLight;
-  private circuitEnv: { dispose: () => void };
+  private hemiLight: THREE.HemisphereLight;
+  private rimLight: THREE.DirectionalLight;
+  private circuitEnv: CircuitEnvBuild;
   private circuit: CircuitBuild;
+  private weatherParticles: WeatherParticlesRig;
+  private podiumStage: PodiumStageRig | null = null;
+  private podiumActive = false;
   private maxAniso: number;
   private shadowTex: THREE.Texture;
   private playerRig: F1CarRig;
@@ -185,6 +198,7 @@ export class F1GameEngine {
   private lap = 1;
   private totalLaps = DEFAULT_LAPS;
   private difficulty: Difficulty = 'pro';
+  private weather: WeatherId = 'pleasant';
   private trackMode: TrackMode = 'normal';
   private customWaypoints: TrackWaypoint[] = DEFAULT_CUSTOM_WAYPOINTS.map((p) => ({ ...p }));
   private team: TeamConfig = { ...DEFAULT_TEAM_CONFIG };
@@ -265,11 +279,15 @@ export class F1GameEngine {
       if (savedSettings) {
         const parsed = JSON.parse(savedSettings) as {
           difficulty?: Difficulty;
+          weather?: WeatherId;
           totalLaps?: number;
           trackMode?: TrackMode;
         };
         if (parsed.difficulty === 'rookie' || parsed.difficulty === 'pro' || parsed.difficulty === 'legend') {
           this.difficulty = parsed.difficulty;
+        }
+        if (parsed.weather && parsed.weather in WEATHER_CONFIGS) {
+          this.weather = parsed.weather;
         }
         if (typeof parsed.totalLaps === 'number' && Number.isFinite(parsed.totalLaps)) {
           this.totalLaps = clampLaps(parsed.totalLaps);
@@ -399,9 +417,9 @@ export class F1GameEngine {
     const aspect = (container.clientWidth || window.innerWidth) / Math.max(1, container.clientHeight || window.innerHeight);
     this.camera = new THREE.PerspectiveCamera(62, aspect, 0.25, 1650);
 
-    // Warm/cool 3-point outdoor lighting rig
-    const hemi = new THREE.HemisphereLight('#bfe0ff', '#315938', 0.92);
-    this.scene.add(hemi);
+    // Warm/cool 3-point outdoor lighting rig (driven dynamically by weather)
+    this.hemiLight = new THREE.HemisphereLight('#bfe0ff', '#315938', 0.92);
+    this.scene.add(this.hemiLight);
 
     this.keyLight = new THREE.DirectionalLight('#fff2d9', 2.2);
     this.keyLight.position.set(85, 130, 50);
@@ -421,13 +439,14 @@ export class F1GameEngine {
     this.scene.add(this.keyLight);
     this.scene.add(this.keyLight.target);
 
-    const rimLight = new THREE.DirectionalLight('#b0d4ff', 0.65);
-    rimLight.position.set(-90, 45, -120);
-    this.scene.add(rimLight);
+    this.rimLight = new THREE.DirectionalLight('#b0d4ff', 0.65);
+    this.rimLight.position.set(-90, 45, -120);
+    this.scene.add(this.rimLight);
 
-    // Build permanent environment + initial track & pit crew
+    // Build permanent environment + weather particles + initial track & pit crew
     this.maxAniso = this.renderer.capabilities.getMaxAnisotropy();
-    this.circuitEnv = buildCircuitEnvironment(this.scene, this.maxAniso);
+    this.circuitEnv = buildCircuitEnvironment(this.scene, this.maxAniso, this.weather);
+    this.weatherParticles = createWeatherParticles(this.scene);
 
     const activeWaypoints = this.trackMode === 'custom' ? this.customWaypoints : TRACK_WAYPOINTS;
     this.circuit = buildCircuitScene(
@@ -435,8 +454,10 @@ export class F1GameEngine {
       this.maxAniso,
       activeWaypoints,
       this.trackMode === 'custom',
-      this.team
+      this.team,
+      this.weather
     );
+    this.applyWeatherEnvironment();
     this.refreshSplineLookup();
 
     // Build Player & Rival composite 3D F1 cars + animated Pit Crew
@@ -856,6 +877,73 @@ export class F1GameEngine {
     this.emitHud(true);
   }
 
+  public setWeather(next: WeatherId): void {
+    if (this.weather === next) return;
+    this.weather = next;
+    this.circuitEnv.applyWeather(next);
+    this.circuit.applyWeather(next);
+    this.applyWeatherEnvironment();
+    this.persistSettings();
+    const cfg = WEATHER_CONFIGS[next];
+    this.radioMsg = `Weather set to ${cfg.label} (${cfg.tempLabel}) — ${cfg.description}.`;
+    this.radioAccent = next === 'wet' || next === 'snow' ? 'cyan' : next === 'hot' || next === 'sunset' ? 'gold' : 'green';
+    this.emitHud(true);
+  }
+
+  private applyWeatherEnvironment(): void {
+    const cfg = WEATHER_CONFIGS[this.weather];
+    this.scene.background = new THREE.Color(cfg.fogColor);
+    this.scene.fog = new THREE.FogExp2(cfg.fogColor, cfg.fogDensity);
+    this.hemiLight.color.set(cfg.hemiSky);
+    this.hemiLight.groundColor.set(cfg.hemiGround);
+    this.hemiLight.intensity = cfg.hemiIntensity;
+    this.keyLight.color.set(cfg.keyColor);
+    this.keyLight.intensity = cfg.keyIntensity;
+    this.rimLight.color.set(cfg.rimColor);
+    this.rimLight.intensity = cfg.rimIntensity;
+    this.renderer.toneMappingExposure = cfg.exposure;
+    this.weatherParticles.setMode(cfg.particleType);
+  }
+
+  private showPodium(topThree: RaceResultEntry[]): void {
+    this.hidePodium();
+    const entries: PodiumDriverEntry[] = topThree.slice(0, 3).map((e, i) => ({
+      name: e.name,
+      color: e.color,
+      accent: e.isPlayer ? this.team.accentColor : '#f8fafc',
+      position: (i + 1) as 1 | 2 | 3,
+      isPlayer: e.isPlayer,
+    }));
+    this.podiumStage = createPodiumStage(this.scene, this.maxAniso, entries);
+    this.podiumActive = true;
+    // Temporarily hide circuit & cars so the chosen weather sky frames the podium stage cleanly
+    this.circuit.root.visible = false;
+    this.playerRig.root.visible = false;
+    this.pitCrew.root.visible = false;
+    this.rivals.forEach((r) => {
+      r.rig.root.visible = false;
+      r.pitCrew.root.visible = false;
+    });
+    // Position celebratory key lighting directly on the podium stage
+    this.keyLight.position.set(16, 26, 22);
+    this.keyLight.target.position.set(0, 2.5, 0);
+  }
+
+  private hidePodium(): void {
+    if (this.podiumStage) {
+      this.podiumStage.dispose();
+      this.podiumStage = null;
+    }
+    this.podiumActive = false;
+    this.circuit.root.visible = true;
+    this.playerRig.root.visible = true;
+    this.pitCrew.root.visible = true;
+    this.rivals.forEach((r) => {
+      r.rig.root.visible = true;
+      r.pitCrew.root.visible = true;
+    });
+  }
+
   public setTotalLaps(laps: number): void {
     this.totalLaps = clampLaps(laps);
     this.persistSettings();
@@ -1024,6 +1112,7 @@ export class F1GameEngine {
   }
 
   private rebuildCircuit(): void {
+    this.hidePodium();
     this.circuit.dispose();
     const activeWaypoints = this.trackMode === 'custom' ? this.customWaypoints : TRACK_WAYPOINTS;
     this.circuit = buildCircuitScene(
@@ -1031,7 +1120,8 @@ export class F1GameEngine {
       this.maxAniso,
       activeWaypoints,
       this.trackMode === 'custom',
-      this.team
+      this.team,
+      this.weather
     );
     this.refreshSplineLookup();
     this.pitCrew.root.position.set(this.circuit.meta.pitBoxX, 0, this.circuit.meta.pitBoxZ);
@@ -1081,6 +1171,7 @@ export class F1GameEngine {
         SETTINGS_STORAGE_KEY,
         JSON.stringify({
           difficulty: this.difficulty,
+          weather: this.weather,
           totalLaps: this.totalLaps,
           trackMode: this.trackMode,
         })
@@ -1119,6 +1210,7 @@ export class F1GameEngine {
   }
 
   private resetPositions(): void {
+    this.hidePodium();
     const m = this.circuit.meta;
     this.px = m.startX;
     this.pz = m.startZ;
@@ -1227,6 +1319,19 @@ export class F1GameEngine {
   private stepSimulation(dt: number): void {
     const diffCfg = DIFFICULTY_CONFIGS[this.difficulty];
     const stats = this.getStats();
+
+    // Update weather particles anchored around player (or podium stage)
+    const wx = this.podiumActive ? 0 : this.px;
+    const wz = this.podiumActive ? 0 : this.pz;
+    this.weatherParticles.update(dt, wx, wz);
+
+    if (this.podiumActive && this.podiumStage) {
+      this.showcaseTime += dt;
+      this.podiumStage.update(dt, this.showcaseTime);
+      this.audio.updateEngine(0, false, false, false, false, stats.engine.pitchMult, stats.engine.filterBoost, stats.engine.wave);
+      this.audio.updateSkid(false, 0);
+      return;
+    }
 
     if (this.phase === 'ready' || this.phase === 'quali_results') {
       this.showcaseTime += dt;
@@ -1413,7 +1518,10 @@ export class F1GameEngine {
         }
       }
 
-      const grip = this.tyreWear < 30 ? diffCfg.gripPenalty : 1.0;
+      const wCfg = WEATHER_CONFIGS[this.weather];
+      const wetBonus = this.activeTyreId === 'wet' ? wCfg.wetTyreBonus : 0;
+      const weatherGrip = Math.max(0.75, Math.min(1.06, wCfg.gripMult + wetBonus));
+      const grip = (this.tyreWear < 30 ? diffCfg.gripPenalty : 1.0) * weatherGrip;
       const grassMul = this.offTrack ? stats.offTrackGrip : 1.0;
       const topSpd =
         (stats.topSpeed + (this.drsActive ? stats.drsBonus : 0)) * grip * grassMul;
@@ -1511,12 +1619,13 @@ export class F1GameEngine {
       this.pLastSplineT = this.pSplineT;
       this.pSplineT = nearest.t;
 
-      // Tyre wear scaled by difficulty, car grip, tyre compound, and handbrake skidding
+      // Tyre wear scaled by difficulty, climate, car grip, tyre compound, and handbrake skidding
       if (!isQuali && Math.abs(this.pSpeed) > 5.0) {
+        const wCfgWear = WEATHER_CONFIGS[this.weather].tyreWearMult;
         const skidWear = handbrake && Math.abs(this.pSpeed) > 10 ? 1.9 : 0;
         this.tyreWear = Math.max(
           0,
-          this.tyreWear - dt * (diffCfg.tyreWearRate * stats.tyreWearMult + skidWear)
+          this.tyreWear - dt * (diffCfg.tyreWearRate * stats.tyreWearMult * wCfgWear + skidWear)
         );
         if (this.tyreWear < 30 && !this.warnedTyres) {
           this.warnedTyres = true;
@@ -1894,6 +2003,24 @@ export class F1GameEngine {
     const sinA = Math.sin(this.pAngle);
     const cosA = Math.cos(this.pAngle);
 
+    if (this.podiumActive) {
+      // Hero celebrating orbit camera framing P1/P2/P3 podium, trophies & champagne spray!
+      const orbit = Math.sin(this.showcaseTime * 0.38) * 0.36;
+      const radius = 14.2 + Math.cos(this.showcaseTime * 0.25) * 1.1;
+      _camDesired.set(
+        Math.sin(orbit) * radius,
+        4.6 + Math.sin(this.showcaseTime * 0.5) * 0.4,
+        Math.cos(orbit) * radius
+      );
+      _lookDesired.set(0, 3.0, -0.4);
+      this.camera.position.lerp(_camDesired, 1 - Math.exp(-3.2 * dt));
+      _currentLook.lerp(_lookDesired, 1 - Math.exp(-4.0 * dt));
+      this.camera.lookAt(_currentLook);
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 48, 4, dt);
+      this.camera.updateProjectionMatrix();
+      return;
+    }
+
     if (this.phase === 'ready' || this.phase === 'quali_results') {
       // Sweeping grid showcase behind the F1 cars & 5-light start gantry on ANY track
       const angle = Math.sin(this.showcaseTime * 0.24) * 0.42;
@@ -2004,10 +2131,22 @@ export class F1GameEngine {
     this.cash = payout.newBalance;
     this.lastPayout = payout;
     this.persistEconomy();
+    const standings = this.getStandings();
+    const isPodium = pos <= 3;
+    if (isPodium) {
+      this.showPodium(standings.slice(0, 3));
+      this.audio.playChampagnePop();
+    }
     if (playerWon) {
       this.triggerRadio(
-        `Checkered flag! P${pos} — earned ${formatMoney(payout.totalEarned)}!`,
-        'cyan',
+        `CHAMPION! P${pos} podium & trophy! Earned ${formatMoney(payout.totalEarned)}!`,
+        'gold',
+        false
+      );
+    } else if (isPodium) {
+      this.triggerRadio(
+        `PODIUM P${pos}! ${winnerName} wins P1. Trophy ceremony! Earned ${formatMoney(payout.totalEarned)}!`,
+        'gold',
         false
       );
     } else {
@@ -2054,6 +2193,7 @@ export class F1GameEngine {
       lap: this.lap,
       totalLaps: this.totalLaps,
       difficulty: this.difficulty,
+      weather: this.weather,
       trackMode: this.trackMode,
       team: { ...this.team },
       position: playerStanding,
@@ -2189,6 +2329,8 @@ export class F1GameEngine {
     });
     this.circuit.dispose();
     this.circuitEnv.dispose();
+    this.weatherParticles.dispose();
+    this.podiumStage?.dispose();
     this.shadowTex.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {

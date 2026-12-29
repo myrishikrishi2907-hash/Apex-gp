@@ -2133,3 +2133,188 @@ export function createPodiumStage(
     },
   };
 }
+
+export interface DriverExitRig {
+  root: THREE.Group;
+  update: (t: number, carX: number, carZ: number, carAngle: number) => 'climbing' | 'standing' | 'walking';
+  dispose: () => void;
+}
+
+export function createDriverExitRig(
+  scene: THREE.Scene,
+  primaryColor: string,
+  accentColor: string
+): DriverExitRig {
+  const root = new THREE.Group();
+  scene.add(root);
+
+  const disposables: { dispose: () => void }[] = [];
+  const track = <T extends { dispose: () => void }>(item: T): T => {
+    disposables.push(item);
+    return item;
+  };
+
+  const suitMat = track(new THREE.MeshStandardMaterial({ color: primaryColor, roughness: 0.55, metalness: 0.1 }));
+  const stripeMat = track(new THREE.MeshStandardMaterial({ color: accentColor || '#f8fafc', roughness: 0.45, metalness: 0.2 }));
+  const darkMat = track(new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.72 }));
+  const bootMat = track(new THREE.MeshStandardMaterial({ color: '#0b0e14', roughness: 0.5 }));
+  const helmetMat = track(
+    new THREE.MeshPhysicalMaterial({
+      color: '#f8fafc',
+      metalness: 0.25,
+      roughness: 0.18,
+      clearcoat: 1.0,
+    })
+  );
+  const visorMat = track(
+    new THREE.MeshPhysicalMaterial({
+      color: '#0b101b',
+      metalness: 0.85,
+      roughness: 0.1,
+      clearcoat: 1.0,
+    })
+  );
+
+  const body = new THREE.Group();
+  root.add(body);
+
+  // Articulated legs pivoted at hip (y = 0.88)
+  const makeLeg = (sx: number) => {
+    const pivot = new THREE.Group();
+    pivot.position.set(sx, 0.88, 0);
+    const leg = new THREE.Mesh(track(new THREE.CylinderGeometry(0.1, 0.088, 0.76, 12)), suitMat);
+    leg.position.set(0, -0.38, 0);
+    leg.castShadow = true;
+    pivot.add(leg);
+    const boot = new THREE.Mesh(track(new THREE.BoxGeometry(0.18, 0.12, 0.32)), bootMat);
+    boot.position.set(0, -0.82, 0.06);
+    pivot.add(boot);
+    body.add(pivot);
+    return pivot;
+  };
+  const leftLeg = makeLeg(0.17);
+  const rightLeg = makeLeg(-0.17);
+
+  // Torso, belt & chest livery stripe
+  const torso = new THREE.Mesh(track(new THREE.BoxGeometry(0.6, 0.72, 0.34)), suitMat);
+  torso.position.set(0, 1.24, 0);
+  torso.castShadow = true;
+  body.add(torso);
+
+  const chestBand = new THREE.Mesh(track(new THREE.BoxGeometry(0.62, 0.18, 0.36)), stripeMat);
+  chestBand.position.set(0, 1.38, 0);
+  body.add(chestBand);
+
+  const belt = new THREE.Mesh(track(new THREE.BoxGeometry(0.62, 0.08, 0.36)), darkMat);
+  belt.position.set(0, 0.9, 0);
+  body.add(belt);
+
+  // Helmet + reflective visor
+  const helmet = new THREE.Mesh(track(new THREE.SphereGeometry(0.25, 20, 16)), helmetMat);
+  helmet.position.set(0, 1.88, 0.02);
+  helmet.castShadow = true;
+  body.add(helmet);
+
+  const visor = new THREE.Mesh(track(new THREE.BoxGeometry(0.35, 0.13, 0.14)), visorMat);
+  visor.position.set(0, 1.88, 0.21);
+  body.add(visor);
+
+  // Articulated arms pivoted at shoulders (y = 1.5)
+  const makeArm = (sx: number) => {
+    const pivot = new THREE.Group();
+    pivot.position.set(sx, 1.5, 0);
+    const arm = new THREE.Mesh(track(new THREE.CylinderGeometry(0.082, 0.072, 0.62, 10)), suitMat);
+    arm.position.set(0, -0.3, 0);
+    arm.castShadow = true;
+    pivot.add(arm);
+    const glove = new THREE.Mesh(track(new THREE.SphereGeometry(0.088, 10, 8)), bootMat);
+    glove.position.set(0, -0.62, 0);
+    pivot.add(glove);
+    body.add(pivot);
+    return pivot;
+  };
+  const leftArm = makeArm(0.39);
+  const rightArm = makeArm(-0.39);
+
+  const smoothstep = (a: number, b: number, x: number): number => {
+    const k = Math.max(0, Math.min(1, (x - a) / (b - a)));
+    return k * k * (3 - 2 * k);
+  };
+
+  return {
+    root,
+    update: (t: number, carX: number, carZ: number, carAngle: number) => {
+      const sinA = Math.sin(carAngle);
+      const cosA = Math.cos(carAngle);
+      const setLocalPos = (lx: number, ly: number, lz: number) => {
+        root.position.set(
+          carX + lx * cosA + lz * sinA,
+          ly,
+          carZ - lx * sinA + lz * cosA
+        );
+      };
+
+      if (t < 1.35) {
+        // Stage 1: Climb straight up out of the F1 cockpit and hop over the sidepod onto the tarmac
+        const riseP = smoothstep(0.0, 0.58, t);
+        const hopP = smoothstep(0.55, 1.32, t);
+        const lx = THREE.MathUtils.lerp(0, 1.95, hopP);
+        const lz = THREE.MathUtils.lerp(-0.22, 0.12, hopP);
+        const ly =
+          t < 0.58
+            ? THREE.MathUtils.lerp(-0.35, 1.05, riseP)
+            : THREE.MathUtils.lerp(1.05, 0.0, hopP) + Math.sin(hopP * Math.PI) * 0.55;
+        setLocalPos(lx, ly, lz);
+        root.rotation.y = carAngle + THREE.MathUtils.lerp(0, Math.PI * 0.45, hopP);
+
+        leftLeg.rotation.x = Math.sin(hopP * Math.PI) * 0.55;
+        rightLeg.rotation.x = -Math.sin(hopP * Math.PI) * 0.35;
+        leftArm.rotation.x = -0.85 * (1 - hopP * 0.4);
+        rightArm.rotation.x = -0.85 * (1 - hopP * 0.4);
+        leftArm.rotation.z = -0.18;
+        rightArm.rotation.z = 0.18;
+        return 'climbing';
+      }
+
+      if (t < 2.65) {
+        // Stage 2: Stand tall right beside the stopped car & raise both fists in victory!
+        const p = smoothstep(1.35, 1.85, t);
+        const cheer = Math.sin((t - 1.35) * 6.5) * 0.08;
+        setLocalPos(1.95, Math.max(0, cheer * 0.35), 0.12);
+        root.rotation.y = carAngle + THREE.MathUtils.lerp(Math.PI * 0.45, Math.PI * 0.28, p);
+
+        leftLeg.rotation.x = THREE.MathUtils.damp(leftLeg.rotation.x, 0, 1, 0.25);
+        rightLeg.rotation.x = THREE.MathUtils.damp(rightLeg.rotation.x, 0, 1, 0.25);
+        const raiseAngle = -2.45 * p;
+        leftArm.rotation.x = raiseAngle + cheer;
+        rightArm.rotation.x = raiseAngle - cheer;
+        leftArm.rotation.z = -0.35 * p;
+        rightArm.rotation.z = 0.35 * p;
+        return 'standing';
+      }
+
+      // Stage 3: Walk away proudly toward the podium celebration!
+      const walkT = t - 2.65;
+      const dist = walkT * 2.55;
+      const lx = 1.95 + Math.sin(0.32) * dist;
+      const lz = 0.12 + Math.cos(0.32) * dist;
+      const bob = Math.abs(Math.sin(walkT * 7.5)) * 0.06;
+      setLocalPos(lx, bob, lz);
+      root.rotation.y = carAngle + 0.32;
+
+      const stride = Math.sin(walkT * 7.5);
+      leftLeg.rotation.x = stride * 0.52;
+      rightLeg.rotation.x = -stride * 0.52;
+      // Keep right arm pumping up in triumph while left arm swings with stride
+      rightArm.rotation.x = -2.1 + Math.sin(walkT * 6.5) * 0.22;
+      rightArm.rotation.z = 0.28;
+      leftArm.rotation.x = -stride * 0.4;
+      leftArm.rotation.z = -0.14;
+      return 'walking';
+    },
+    dispose: () => {
+      scene.remove(root);
+      disposables.forEach((d) => d.dispose());
+    },
+  };
+}

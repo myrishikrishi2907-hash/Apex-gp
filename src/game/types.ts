@@ -14,6 +14,9 @@ export type TrackMode = 'normal' | 'custom';
 
 export type Difficulty = 'rookie' | 'pro' | 'legend';
 
+export type PodiumSequence = 'none' | 'driver_exit' | 'podium';
+export type PodiumExitStage = 'climbing' | 'standing' | 'walking';
+
 export type WeatherId = 'pleasant' | 'hot' | 'wet' | 'sunset' | 'fog' | 'night' | 'snow';
 
 export interface WeatherConfig {
@@ -1126,6 +1129,8 @@ export interface HudSnapshot {
   pitStopMenuOpen: boolean;
   rivalsInPit: number;
   lastPayout: RacePayoutBreakdown | null;
+  podiumSequence: PodiumSequence;
+  podiumExitStage: PodiumExitStage;
 }
 
 export interface TrackWaypoint {

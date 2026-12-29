@@ -4,6 +4,7 @@ import { RaceAudio } from './audio';
 import {
   buildCircuitEnvironment,
   buildCircuitScene,
+  createDriverExitRig,
   createF1CarMesh,
   createPitCrew,
   createPitTagSprite,
@@ -11,6 +12,7 @@ import {
   createWeatherParticles,
   type CircuitBuild,
   type CircuitEnvBuild,
+  type DriverExitRig,
   type F1CarRig,
   type PitCrewRig,
   type PodiumDriverEntry,
@@ -53,6 +55,8 @@ import {
   type Difficulty,
   type GamePhase,
   type HudSnapshot,
+  type PodiumExitStage,
+  type PodiumSequence,
   type QualifyingEntry,
   type RacePayoutBreakdown,
   type RaceResultEntry,
@@ -156,7 +160,12 @@ export class F1GameEngine {
   private circuit: CircuitBuild;
   private weatherParticles: WeatherParticlesRig;
   private podiumStage: PodiumStageRig | null = null;
+  private driverExitRig: DriverExitRig | null = null;
   private podiumActive = false;
+  private podiumSequence: PodiumSequence = 'none';
+  private podiumExitTimer = 0;
+  private podiumExitStage: PodiumExitStage = 'climbing';
+  private podiumPendingTopThree: RaceResultEntry[] = [];
   private maxAniso: number;
   private shadowTex: THREE.Texture;
   private playerRig: F1CarRig;
@@ -905,8 +914,36 @@ export class F1GameEngine {
     this.weatherParticles.setMode(cfg.particleType);
   }
 
-  private showPodium(topThree: RaceResultEntry[]): void {
+  private startDriverExitSequence(topThree: RaceResultEntry[]): void {
     this.hidePodium();
+    this.podiumPendingTopThree = topThree;
+    this.podiumSequence = 'driver_exit';
+    this.podiumExitTimer = 0;
+    this.podiumExitStage = 'climbing';
+    this.driverExitRig = createDriverExitRig(
+      this.scene,
+      this.team.primaryColor,
+      this.team.accentColor
+    );
+    this.driverExitRig.update(0, this.px, this.pz, this.pAngle);
+  }
+
+  public skipToPodium(): void {
+    if (this.podiumSequence !== 'driver_exit' || this.podiumPendingTopThree.length === 0) return;
+    this.showPodium(this.podiumPendingTopThree);
+    this.audio.playChampagnePop();
+    this.emitHud(true);
+  }
+
+  private showPodium(topThree: RaceResultEntry[]): void {
+    if (this.driverExitRig) {
+      this.driverExitRig.dispose();
+      this.driverExitRig = null;
+    }
+    if (this.podiumStage) {
+      this.podiumStage.dispose();
+      this.podiumStage = null;
+    }
     const entries: PodiumDriverEntry[] = topThree.slice(0, 3).map((e, i) => ({
       name: e.name,
       color: e.color,
@@ -916,6 +953,7 @@ export class F1GameEngine {
     }));
     this.podiumStage = createPodiumStage(this.scene, this.maxAniso, entries);
     this.podiumActive = true;
+    this.podiumSequence = 'podium';
     // Temporarily hide circuit & cars so the chosen weather sky frames the podium stage cleanly
     this.circuit.root.visible = false;
     this.playerRig.root.visible = false;
@@ -930,11 +968,19 @@ export class F1GameEngine {
   }
 
   private hidePodium(): void {
+    if (this.driverExitRig) {
+      this.driverExitRig.dispose();
+      this.driverExitRig = null;
+    }
     if (this.podiumStage) {
       this.podiumStage.dispose();
       this.podiumStage = null;
     }
     this.podiumActive = false;
+    this.podiumSequence = 'none';
+    this.podiumExitTimer = 0;
+    this.podiumExitStage = 'climbing';
+    this.podiumPendingTopThree = [];
     this.circuit.root.visible = true;
     this.playerRig.root.visible = true;
     this.pitCrew.root.visible = true;
@@ -1707,13 +1753,36 @@ export class F1GameEngine {
         Math.abs(this.pSpeed) / Math.max(20, stats.topSpeed)
       );
     } else if (this.phase === 'finished') {
-      // Gentle coast down after checkered flag
+      // Stop the car immediately at the checkered flag
       this.handbrakeActive = false;
-      this.pSpeed *= Math.max(0, 1 - dt * 1.4);
-      this.px += Math.sin(this.pAngle) * this.pSpeed * dt;
-      this.pz += Math.cos(this.pAngle) * this.pSpeed * dt;
+      this.pSpeed = 0;
+
+      if (this.podiumSequence === 'driver_exit' && this.driverExitRig) {
+        this.podiumExitTimer += dt;
+        const prevStage = this.podiumExitStage;
+        this.podiumExitStage = this.driverExitRig.update(
+          this.podiumExitTimer,
+          this.px,
+          this.pz,
+          this.pAngle
+        );
+        if (this.podiumExitStage !== prevStage) {
+          if (this.podiumExitStage === 'standing') {
+            this.triggerRadio('Standing tall! Head to the podium celebration!', 'gold', true);
+          } else if (this.podiumExitStage === 'walking') {
+            this.triggerRadio('Heading to the podium ceremony!', 'gold', false);
+          }
+          this.emitHud(true);
+        }
+        if (this.podiumExitTimer >= 4.45) {
+          this.showPodium(this.podiumPendingTopThree);
+          this.audio.playChampagnePop();
+          this.emitHud(true);
+        }
+      }
+
       this.audio.updateEngine(
-        Math.abs(this.pSpeed) / Math.max(40, stats.topSpeed),
+        0,
         false,
         false,
         false,
@@ -2003,6 +2072,27 @@ export class F1GameEngine {
     const sinA = Math.sin(this.pAngle);
     const cosA = Math.cos(this.pAngle);
 
+    if (this.podiumSequence === 'driver_exit' && this.driverExitRig) {
+      // Low cinematic camera framing the stopped car as the driver climbs out, stands, and walks to podium
+      const walkProgress = Math.max(0, Math.min(1, (this.podiumExitTimer - 2.6) / 1.8));
+      const localCamX = 6.8 + walkProgress * 1.6;
+      const localCamZ = 4.6 + walkProgress * 2.8;
+      const camX = this.px + localCamX * cosA + localCamZ * sinA;
+      const camZ = this.pz - localCamX * sinA + localCamZ * cosA;
+      _camDesired.set(camX, 2.35 + walkProgress * 0.4, camZ);
+      _lookDesired.set(
+        this.driverExitRig.root.position.x * 0.65 + this.px * 0.35,
+        1.15,
+        this.driverExitRig.root.position.z * 0.65 + this.pz * 0.35
+      );
+      this.camera.position.lerp(_camDesired, 1 - Math.exp(-4.2 * dt));
+      _currentLook.lerp(_lookDesired, 1 - Math.exp(-6.0 * dt));
+      this.camera.lookAt(_currentLook);
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 50, 4, dt);
+      this.camera.updateProjectionMatrix();
+      return;
+    }
+
     if (this.podiumActive) {
       // Hero celebrating orbit camera framing P1/P2/P3 podium, trophies & champagne spray!
       const orbit = Math.sin(this.showcaseTime * 0.38) * 0.36;
@@ -2123,6 +2213,7 @@ export class F1GameEngine {
   private concludeRace(winnerName: string, playerWon: boolean): void {
     if (this.phase === 'finished') return;
     this.phase = 'finished';
+    this.pSpeed = 0; // Stop the car immediately on crossing the checkered flag
     this.drsActive = false;
     this.handbrakeActive = false;
     this.crashPenaltyTimer = 0;
@@ -2134,12 +2225,11 @@ export class F1GameEngine {
     const standings = this.getStandings();
     const isPodium = pos <= 3;
     if (isPodium) {
-      this.showPodium(standings.slice(0, 3));
-      this.audio.playChampagnePop();
+      this.startDriverExitSequence(standings.slice(0, 3));
     }
     if (playerWon) {
       this.triggerRadio(
-        `CHAMPION! P${pos} podium & trophy! Earned ${formatMoney(payout.totalEarned)}!`,
+        `CHAMPION P${pos}! Out of the car — time for the podium! (${formatMoney(payout.totalEarned)})`,
         'gold',
         false
       );
@@ -2236,6 +2326,8 @@ export class F1GameEngine {
       pitStopMenuOpen: this.pitStopMenuOpen,
       rivalsInPit,
       lastPayout: this.lastPayout,
+      podiumSequence: this.podiumSequence,
+      podiumExitStage: this.podiumExitStage,
       results: standings,
       minimapCars: [
         { id: 'player', x: this.px, z: this.pz, angle: this.pAngle, color: this.team.primaryColor, isPlayer: true },
@@ -2331,6 +2423,7 @@ export class F1GameEngine {
     this.circuitEnv.dispose();
     this.weatherParticles.dispose();
     this.podiumStage?.dispose();
+    this.driverExitRig?.dispose();
     this.shadowTex.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {

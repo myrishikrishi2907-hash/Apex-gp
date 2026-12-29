@@ -74,6 +74,7 @@ const INITIAL_HUD: HudSnapshot = {
   drsActive: false,
   handbrakeActive: false,
   inPit: false,
+  inPitLane: false,
   pitTimer: 0,
   pitHint: false,
   pitCrewActive: false,
@@ -95,12 +96,16 @@ const INITIAL_HUD: HudSnapshot = {
   equippedEngineId: ENGINE_CATALOG[0].id,
   ownedTyreIds: ['soft'],
   activeTyreId: 'soft',
-  ownedAccessoryIds: ['aero-1', 'brakes-1', 'ers-1'],
+  ownedAccessoryIds: ['aero-1', 'brakes-1', 'ers-1', 'crash-2'],
   equippedAccessoryIds: { ...DEFAULT_EQUIPPED_ACCESSORIES },
   qualifyingTimeLeftMs: QUALIFYING_DURATION_MS,
   qualifyingBestMs: null,
   qualifyingTargetMs: 0,
   qualifyingResults: [],
+  qualiPosition: 1,
+  rivalCrashCount: 0,
+  maxCrashes: 2,
+  crashPenaltyTimer: 0,
   pitStopMenuOpen: false,
   rivalsInPit: 0,
   lastPayout: null,
@@ -195,9 +200,9 @@ export default function App() {
         </div>
       )}
 
-      {/* Top-Left Telemetry Readout */}
+      {/* Top-Left Telemetry Readout (adapts cleanly to Qualifying vs Race) */}
       {!webglError && hud.phase !== 'garage' && (
-        <div className="pointer-events-none absolute top-4 left-4 z-10 w-[236px] bg-[#0d1016]/86 border border-white/12 rounded-xl p-3.5 shadow-lg">
+        <div className="pointer-events-none absolute top-4 left-4 z-10 w-[240px] bg-[#0d1016]/86 border border-white/12 rounded-xl p-3.5 shadow-lg">
           <div className="flex items-center justify-between gap-2 mb-1">
             <span className="flex items-center gap-1.5 font-display text-xs font-semibold tracking-wide text-slate-200 truncate">
               <span
@@ -207,11 +212,18 @@ export default function App() {
               <span className="truncate">{hud.team.name.trim() || 'Your Team'}</span>
             </span>
             <span className="font-mono-num text-xs font-bold text-white shrink-0">
-              P{hud.position}/{hud.totalCars}
+              P{hud.phase === 'qualifying' ? hud.qualiPosition : hud.position}/{hud.totalCars}
             </span>
           </div>
           <div className="flex items-center justify-between text-[10px] font-mono-num text-slate-400 mb-1">
             <span>
+              <span
+                className={`font-bold mr-1.5 ${
+                  hud.phase === 'qualifying' ? 'text-sky-300' : 'text-red-400'
+                }`}
+              >
+                {hud.phase === 'qualifying' ? 'QUALI' : 'RACE'}
+              </span>
               #{hud.team.number} · {DIFFICULTY_CONFIGS[hud.difficulty].label} · {hud.trackMode === 'custom' ? 'Own' : 'Normal'}
             </span>
             <span className="font-bold text-emerald-400">{formatMoney(hud.cash)}</span>
@@ -221,6 +233,10 @@ export default function App() {
             {hud.inPit ? (
               <div className="font-mono-num text-2xl font-bold text-amber-300">
                 PIT {hud.pitTimer.toFixed(1)}s
+              </div>
+            ) : hud.crashPenaltyTimer > 0 ? (
+              <div className="font-mono-num text-xl font-bold text-red-400">
+                STOP {hud.crashPenaltyTimer.toFixed(1)}s
               </div>
             ) : (
               <div className="flex items-baseline gap-1.5">
@@ -241,18 +257,48 @@ export default function App() {
               className="h-full transition-transform duration-75 origin-left"
               style={{
                 transform: `scaleX(${Math.max(0.02, hud.rpmRatio)})`,
-                backgroundColor: hud.drsActive ? '#10b981' : hud.rpmRatio > 0.85 ? '#ef4444' : '#f8fafc',
+                backgroundColor:
+                  hud.crashPenaltyTimer > 0
+                    ? '#ef4444'
+                    : hud.drsActive
+                    ? '#10b981'
+                    : hud.rpmRatio > 0.85
+                    ? '#ef4444'
+                    : '#f8fafc',
               }}
             />
           </div>
 
           <div className="space-y-1.5 text-xs">
-            <div className="flex items-center justify-between text-slate-200">
-              <span className="text-slate-400">Lap</span>
-              <span className="font-mono-num font-bold">
-                {hud.lap} / {hud.totalLaps}
-              </span>
-            </div>
+            {hud.phase === 'qualifying' ? (
+              <>
+                <div className="flex items-center justify-between text-slate-200">
+                  <span className="text-sky-300">Quali Left</span>
+                  <span className="font-mono-num font-bold text-white">
+                    {formatRaceTime(hud.qualifyingTimeLeftMs)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-slate-400">Quali Best</span>
+                  <span className="font-mono-num font-bold text-emerald-300">
+                    {hud.qualifyingBestMs !== null ? formatRaceTime(hud.qualifyingBestMs) : '--:--.--'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-slate-400">Pole Target</span>
+                  <span className="font-mono-num text-amber-300">
+                    {formatRaceTime(hud.qualifyingTargetMs)}
+                  </span>
+                </div>
+              </>
+            ) : (
+              <div className="flex items-center justify-between text-slate-200">
+                <span className="text-slate-400">Lap</span>
+                <span className="font-mono-num font-bold">
+                  {hud.lap} / {hud.totalLaps}
+                </span>
+              </div>
+            )}
 
             <div className="flex items-center justify-between">
               <span className="flex items-center gap-1.5 text-slate-400">
@@ -286,6 +332,25 @@ export default function App() {
               </span>
             </div>
 
+            {hud.phase === 'racing' && (
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-slate-400">Rival Hits</span>
+                <span
+                  className={`font-mono-num font-bold ${
+                    hud.crashPenaltyTimer > 0
+                      ? 'text-red-400'
+                      : hud.rivalCrashCount >= hud.maxCrashes - 1
+                      ? 'text-amber-300'
+                      : 'text-slate-200'
+                  }`}
+                >
+                  {hud.crashPenaltyTimer > 0
+                    ? 'PENALTY'
+                    : `${hud.rivalCrashCount} / ${hud.maxCrashes}`}
+                </span>
+              </div>
+            )}
+
             <div className="flex items-center justify-between text-[11px]">
               <span className="text-slate-400 truncate pr-2">Car</span>
               <span className="font-mono-num text-slate-200 truncate">
@@ -305,10 +370,20 @@ export default function App() {
                 <span className="font-mono-num text-white">{formatRaceTime(hud.lapTimeMs)}</span>
               </div>
             )}
-            {hud.bestLapMs !== null && (
+            {hud.phase === 'racing' && hud.bestLapMs !== null && (
               <div className="flex items-center justify-between text-[11px]">
                 <span className="text-slate-400">Best</span>
                 <span className="font-mono-num text-sky-300">{formatRaceTime(hud.bestLapMs)}</span>
+              </div>
+            )}
+            {hud.inPitLane && !hud.inPit && (hud.phase === 'racing' || hud.phase === 'qualifying') && (
+              <div className="text-[10px] font-mono-num font-bold text-amber-300 pt-0.5 text-right">
+                Pit lane · Bay at end
+              </div>
+            )}
+            {hud.pitHint && !hud.inPit && (
+              <div className="text-[10px] font-mono-num text-yellow-300 pt-0.5 text-right">
+                Stop inside yellow box
               </div>
             )}
             {hud.phase === 'racing' && hud.rivalsInPit > 0 && (
@@ -384,14 +459,14 @@ export default function App() {
             </div>
           )}
 
-          {hud.offTrack && (hud.phase === 'racing' || hud.phase === 'qualifying') && (
-            <div className="px-3 py-1 bg-[#1f120b]/90 border border-amber-500/50 rounded-md text-xs font-medium text-amber-300">
-              Off track — {Math.round(getTyreById(hud.activeTyreId).offTrackGrip * 100)}% grip
+          {hud.crashPenaltyTimer > 0 && hud.phase === 'racing' && (
+            <div className="px-3.5 py-1.5 bg-[#2a0b0b]/95 border border-red-500/75 rounded-md text-xs font-semibold text-red-200">
+              Crash penalty — stopped {hud.crashPenaltyTimer.toFixed(1)}s, then continue
             </div>
           )}
-          {hud.pitHint && !hud.offTrack && (
-            <div className="px-3 py-1 bg-[#1b1808]/90 border border-yellow-400/60 rounded-md text-xs font-medium text-yellow-300">
-              Slow down inside yellow box to pit &amp; change tyres
+          {hud.offTrack && (hud.phase === 'racing' || hud.phase === 'qualifying') && hud.crashPenaltyTimer <= 0 && (
+            <div className="px-3 py-1 bg-[#1f120b]/90 border border-amber-500/50 rounded-md text-xs font-medium text-amber-300">
+              Off track — {Math.round(getTyreById(hud.activeTyreId).offTrackGrip * 100)}% grip
             </div>
           )}
         </div>
@@ -440,7 +515,7 @@ export default function App() {
                 Apex GP 3D
               </h1>
               <p className="text-xs text-slate-300 mt-1">
-                {CAR_CATALOG.length} cars · 6 engines · <span className="text-emerald-400 font-mono-num font-bold">{formatMoney(hud.cash)}</span> · {RIVAL_CONFIGS.length} rivals
+                {CAR_CATALOG.length} cars · {ENGINE_CATALOG.length} engines · <span className="text-emerald-400 font-mono-num font-bold">{formatMoney(hud.cash)}</span> · {RIVAL_CONFIGS.length} rivals
               </p>
             </div>
 

@@ -1,10 +1,15 @@
 import * as THREE from 'three';
 import {
-  DRS_ZONE,
+  getPitBayLocalZ,
   KERB_HALF_WIDTH,
   PIT_BOX_POS,
+  PIT_LANE_END_Z,
+  PIT_LANE_START_Z,
+  PLAYER_PIT_BAY_INDEX,
+  RIVAL_CONFIGS,
   ROAD_HALF_WIDTH,
   TRACK_WAYPOINTS,
+  type PitBayMeta,
   type TeamConfig,
   type TrackMeta,
   type TrackWaypoint,
@@ -52,9 +57,51 @@ export interface CircuitBuild {
   startLightMats: THREE.MeshStandardMaterial[];
   drsLineMat: THREE.MeshStandardMaterial;
   pitBeaconMat: THREE.MeshStandardMaterial;
+  rivalPitBeaconMats: THREE.MeshStandardMaterial[];
   samplePoints: THREE.Vector3[];
   updateGarageSign: (teamName: string, teamNumber: string, primaryColor: string, accentColor: string) => void;
   dispose: () => void;
+}
+
+export function createPitTagSprite(
+  label: string,
+  color: string
+): { sprite: THREE.Sprite; dispose: () => void } {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 80;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = 'rgba(13, 16, 22, 0.92)';
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.roundRect(10, 10, 236, 60, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#facc15';
+    ctx.font = 'bold 28px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`PIT · ${label}`, 128, 41);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(7.4, 2.3, 1);
+  sprite.position.set(0, 4.6, 0);
+  sprite.visible = false;
+  sprite.renderOrder = 20;
+  return {
+    sprite,
+    dispose: () => {
+      tex.dispose();
+      mat.dispose();
+    },
+  };
 }
 
 function createRibbonsAlongCurve(
@@ -684,9 +731,9 @@ export function buildCircuitEnvironment(scene: THREE.Scene, maxAnisotropy: numbe
     return item;
   };
 
-  // Sky dome
+  // Sky dome (expanded for longer GP circuits)
   const skyTex = track(createSkyDomeTexture());
-  const skyGeo = track(new THREE.SphereGeometry(780, 24, 16));
+  const skyGeo = track(new THREE.SphereGeometry(1180, 24, 16));
   const skyMat = track(
     new THREE.MeshBasicMaterial({
       map: skyTex,
@@ -699,7 +746,7 @@ export function buildCircuitEnvironment(scene: THREE.Scene, maxAnisotropy: numbe
 
   // Extended grass ground terrain (no floating box edge)
   const grassTex = track(createGrassTexture(maxAnisotropy));
-  const groundGeo = track(new THREE.PlaneGeometry(1800, 1800));
+  const groundGeo = track(new THREE.PlaneGeometry(2800, 2800));
   const groundMat = track(
     new THREE.MeshStandardMaterial({
       map: grassTex,
@@ -709,23 +756,23 @@ export function buildCircuitEnvironment(scene: THREE.Scene, maxAnisotropy: numbe
   );
   const ground = new THREE.Mesh(groundGeo, groundMat);
   ground.rotation.x = -Math.PI / 2;
-  ground.position.set(120, -0.02, 40);
+  ground.position.set(170, -0.02, 85);
   ground.receiveShadow = true;
   scene.add(ground);
 
   // Rolling distant horizon hills so the landscape feels grounded & natural
   const hillMat = track(new THREE.MeshStandardMaterial({ color: '#396f45', roughness: 0.98 }));
-  const hillGeo = track(new THREE.ConeGeometry(130, 52, 12));
+  const hillGeo = track(new THREE.ConeGeometry(165, 64, 12));
   const hillDefs = [
-    { x: -300, z: 260, sx: 1.8, sy: 1.0, sz: 1.6 },
-    { x: 140, z: 540, sx: 2.3, sy: 1.15, sz: 1.3 },
-    { x: 580, z: 120, sx: 1.9, sy: 1.25, sz: 2.0 },
-    { x: 240, z: -440, sx: 2.4, sy: 1.1, sz: 1.4 },
-    { x: -280, z: -290, sx: 1.6, sy: 0.95, sz: 1.7 },
+    { x: -420, z: 380, sx: 1.9, sy: 1.0, sz: 1.6 },
+    { x: 180, z: 760, sx: 2.4, sy: 1.15, sz: 1.4 },
+    { x: 780, z: 180, sx: 2.0, sy: 1.25, sz: 2.1 },
+    { x: 290, z: -590, sx: 2.5, sy: 1.1, sz: 1.4 },
+    { x: -390, z: -390, sx: 1.7, sy: 0.95, sz: 1.8 },
   ];
   for (const h of hillDefs) {
     const hill = new THREE.Mesh(hillGeo, hillMat);
-    hill.position.set(h.x, 20 * h.sy, h.z);
+    hill.position.set(h.x, 25 * h.sy, h.z);
     hill.scale.set(h.sx, h.sy, h.sz);
     scene.add(hill);
   }
@@ -757,7 +804,7 @@ export function buildCircuitScene(
   const activePoints = waypoints.length >= 4 ? waypoints : TRACK_WAYPOINTS;
   const controlPts = activePoints.map((p) => new THREE.Vector3(p.x, 0, p.z));
   const curve = new THREE.CatmullRomCurve3(controlPts, true, 'catmullrom', 0.45);
-  const sampleCount = 260;
+  const sampleCount = 340;
   const samplePoints = curve.getSpacedPoints(sampleCount);
   const lengthMeters = Math.round(curve.getLength());
 
@@ -842,17 +889,14 @@ export function buildCircuitScene(
   startLine.receiveShadow = true;
   startFrame.add(startLine);
 
-  // Grid boxes behind start line
+  // Grid boxes behind start line for all 11 starters
   const gridMarkMat = track(new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.8 }));
-  const gridSlots = [
-    { x: 0, z: 0 },
-    { x: -4.5, z: -10 },
-    { x: 4.5, z: -18 },
-    { x: -4.5, z: -26 },
-  ];
-  for (const s of gridSlots) {
-    const front = new THREE.Mesh(track(new THREE.BoxGeometry(2.8, 0.02, 0.25)), gridMarkMat);
-    front.position.set(s.x, 0.042, s.z + 3.4);
+  const gridFrontGeo = track(new THREE.BoxGeometry(2.8, 0.02, 0.25));
+  for (let i = 0; i < 11; i++) {
+    const laneX = i === 0 ? 0 : i % 2 === 1 ? -4.2 : 4.2;
+    const slotZ = -i * 8.2;
+    const front = new THREE.Mesh(gridFrontGeo, gridMarkMat);
+    front.position.set(laneX, 0.042, slotZ + 3.4);
     startFrame.add(front);
   }
 
@@ -861,13 +905,13 @@ export function buildCircuitScene(
   const gantryGroup = new THREE.Group();
   gantryGroup.position.set(0, 0, 12.2);
 
-  for (const sx of [-13.8, 13.8]) {
+  for (const sx of [-17.4, 17.4]) {
     const pillar = new THREE.Mesh(track(new THREE.BoxGeometry(1.1, 8.6, 1.1)), steelMat);
     pillar.position.set(sx, 4.3, 0);
     pillar.castShadow = true;
     gantryGroup.add(pillar);
   }
-  const bridge = new THREE.Mesh(track(new THREE.BoxGeometry(28.8, 1.5, 1.5)), steelMat);
+  const bridge = new THREE.Mesh(track(new THREE.BoxGeometry(36.0, 1.5, 1.5)), steelMat);
   bridge.position.set(0, 8.2, 0);
   bridge.castShadow = true;
   gantryGroup.add(bridge);
@@ -894,20 +938,20 @@ export function buildCircuitScene(
   }
   startFrame.add(gantryGroup);
 
-  // Pick the clearest side of the start straight for the pit lane on custom tracks
+  // Pick the clearest side of the start straight for the FULL 11-bay pit lane on custom tracks
   let pitSide: -1 | 1 = -1;
   if (isCustom) {
     const scoreSide = (side: -1 | 1): number => {
       let minClear = Infinity;
-      const testXs = [side * 18, side * 30];
-      const testZs = [-22, -6, 10, 26, 42, 58];
+      const testXs = [side * 23, side * 36];
+      const testZs = [-14, 14, 42, 70, 98, 126, 154, 174];
       for (const lx of testXs) {
         for (const lz of testZs) {
           const wp = localToWorldXZ(lx, lz);
           for (let i = 0; i < samplePoints.length; i += 2) {
             const t = i / Math.max(1, samplePoints.length - 1);
             // Ignore the immediate start straight section itself
-            if (t < 0.14 || t > 0.86) continue;
+            if (t < 0.19 || t > 0.86) continue;
             const sp = samplePoints[i];
             const d = Math.hypot(wp.x - sp.x, wp.z - sp.z);
             if (d < minClear) minClear = d;
@@ -924,8 +968,9 @@ export function buildCircuitScene(
   const pitLocalX = pitSide * Math.abs(PIT_BOX_POS.x);
   const pitSign = pitSide; // -1 for right side (-X), +1 for left side (+X)
   const standSign = -pitSide;
+  const pitCenterZ = 80;
 
-  // Pit lane apron + yellow pit box in startFrame local space
+  // Full-length pit lane tarmac + angled entry/exit aprons connecting cleanly to the wider straight
   const pitTarmacMat = track(
     new THREE.MeshStandardMaterial({
       color: '#434852',
@@ -934,26 +979,35 @@ export function buildCircuitScene(
       polygonOffsetFactor: -1,
     })
   );
-  const pitLane = new THREE.Mesh(track(new THREE.PlaneGeometry(11, 92)), pitTarmacMat);
+  const pitLane = new THREE.Mesh(track(new THREE.PlaneGeometry(11.8, 164)), pitTarmacMat);
   pitLane.rotation.x = -Math.PI / 2;
-  pitLane.position.set(pitLocalX, 0.028, 20);
+  pitLane.position.set(pitLocalX, 0.028, pitCenterZ);
   pitLane.receiveShadow = true;
   startFrame.add(pitLane);
 
-  const pitEntry = new THREE.Mesh(track(new THREE.PlaneGeometry(13, 22)), pitTarmacMat);
+  const pitEntry = new THREE.Mesh(track(new THREE.PlaneGeometry(12.0, 28)), pitTarmacMat);
   pitEntry.rotation.x = -Math.PI / 2;
-  pitEntry.rotation.z = pitSign * 0.35;
-  pitEntry.position.set(pitSign * 14, 0.026, -26);
+  pitEntry.rotation.z = -pitSign * 0.3;
+  pitEntry.position.set(pitSign * 18.8, 0.026, -11);
   startFrame.add(pitEntry);
 
-  const pitExit = new THREE.Mesh(track(new THREE.PlaneGeometry(13, 22)), pitTarmacMat);
+  const pitExit = new THREE.Mesh(track(new THREE.PlaneGeometry(12.0, 28)), pitTarmacMat);
   pitExit.rotation.x = -Math.PI / 2;
-  pitExit.rotation.z = -pitSign * 0.35;
-  pitExit.position.set(pitSign * 14, 0.026, 66);
+  pitExit.rotation.z = pitSign * 0.3;
+  pitExit.position.set(pitSign * 18.8, 0.026, 171);
   startFrame.add(pitExit);
 
+  // Subtle dashed pit speed lane divider stripe down the entire pit straight
+  const pitLineMat = track(new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.6 }));
+  const pitFastLine = new THREE.Mesh(track(new THREE.PlaneGeometry(0.28, 152)), pitLineMat);
+  pitFastLine.rotation.x = -Math.PI / 2;
+  pitFastLine.position.set(pitLocalX - pitSign * 4.4, 0.036, pitCenterZ);
+  startFrame.add(pitFastLine);
+
+  // Build 11 individual pit boxes (0..9 = rivals, 10 = player at the very end of pit lane)
   const pitBoxTex = track(createPitBoxTexture(maxAnisotropy));
-  const pitBoxMat = track(
+  const pitBoxGeo = track(new THREE.PlaneGeometry(7.2, 9.8));
+  const playerPitBoxMat = track(
     new THREE.MeshStandardMaterial({
       map: pitBoxTex,
       roughness: 0.78,
@@ -961,11 +1015,51 @@ export function buildCircuitScene(
       polygonOffsetFactor: -2,
     })
   );
-  const pitBox = new THREE.Mesh(track(new THREE.PlaneGeometry(7.2, 11.2)), pitBoxMat);
-  pitBox.rotation.x = -Math.PI / 2;
-  pitBox.position.set(pitLocalX, 0.045, PIT_BOX_POS.z);
-  startFrame.add(pitBox);
+  const pitBays: PitBayMeta[] = [];
 
+  for (let bayIdx = 0; bayIdx < 11; bayIdx++) {
+    const localZ = getPitBayLocalZ(bayIdx);
+    const bayWorld = localToWorldXZ(pitLocalX, localZ);
+    pitBays.push({
+      index: bayIdx,
+      x: bayWorld.x,
+      z: bayWorld.z,
+      angle: startAngle,
+      localZ,
+    });
+
+    const isPlayerBay = bayIdx === PLAYER_PIT_BAY_INDEX;
+    const mat = isPlayerBay
+      ? playerPitBoxMat
+      : track(
+          new THREE.MeshStandardMaterial({
+            map: pitBoxTex,
+            color: '#d4d4d8',
+            roughness: 0.82,
+            polygonOffset: true,
+            polygonOffsetFactor: -2,
+          })
+        );
+    const box = new THREE.Mesh(pitBoxGeo, mat);
+    box.rotation.x = -Math.PI / 2;
+    box.position.set(pitLocalX, 0.044, localZ);
+    startFrame.add(box);
+
+    // Small team-color edge strip beside each rival pit box
+    if (!isPlayerBay) {
+      const cfg = RIVAL_CONFIGS[bayIdx];
+      const strip = new THREE.Mesh(
+        track(new THREE.PlaneGeometry(0.65, 9.8)),
+        track(new THREE.MeshStandardMaterial({ color: cfg.color, roughness: 0.5 }))
+      );
+      strip.rotation.x = -Math.PI / 2;
+      strip.position.set(pitLocalX + pitSign * 3.8, 0.046, localZ);
+      startFrame.add(strip);
+    }
+  }
+
+  // Player bay glowing beacon post (at the final bay at the end of the pit lane)
+  const playerBayZ = getPitBayLocalZ(PLAYER_PIT_BAY_INDEX);
   const pitBeaconMat = track(
     new THREE.MeshStandardMaterial({
       color: '#facc15',
@@ -975,37 +1069,44 @@ export function buildCircuitScene(
     })
   );
   const pitSignPost = new THREE.Mesh(track(new THREE.BoxGeometry(0.45, 5.2, 0.45)), steelMat);
-  pitSignPost.position.set(pitSign * 24.2, 2.6, PIT_BOX_POS.z);
+  pitSignPost.position.set(pitSign * 29.0, 2.6, playerBayZ);
   startFrame.add(pitSignPost);
   const pitBeacon = new THREE.Mesh(track(new THREE.BoxGeometry(1.6, 0.7, 3.2)), pitBeaconMat);
-  pitBeacon.position.set(pitSign * 24.2, 5.2, PIT_BOX_POS.z);
+  pitBeacon.position.set(pitSign * 29.0, 5.2, playerBayZ);
   startFrame.add(pitBeacon);
 
+  // Full-length pit wall & garage building covering all 11 team bays
   const concreteMat = track(new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.85 }));
-  const pitWall = new THREE.Mesh(track(new THREE.BoxGeometry(0.8, 1.15, 68)), concreteMat);
-  pitWall.position.set(pitSign * 12.5, 0.58, 20);
+  const pitWall = new THREE.Mesh(track(new THREE.BoxGeometry(0.8, 1.15, 152)), concreteMat);
+  pitWall.position.set(pitSign * 16.9, 0.58, pitCenterZ);
   pitWall.castShadow = true;
   pitWall.receiveShadow = true;
   startFrame.add(pitWall);
 
   const garageMat = track(new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.72, metalness: 0.25 }));
   const roofMat = track(new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.55, metalness: 0.35 }));
-  const garageBody = new THREE.Mesh(track(new THREE.BoxGeometry(12, 6.2, 62)), garageMat);
-  garageBody.position.set(pitSign * 31, 3.1, 20);
+  const garageDoorMat = track(new THREE.MeshStandardMaterial({ color: '#0b0f17', roughness: 0.9 }));
+  const garageBody = new THREE.Mesh(track(new THREE.BoxGeometry(12, 6.2, 148)), garageMat);
+  garageBody.position.set(pitSign * 35.8, 3.1, pitCenterZ);
   garageBody.castShadow = true;
   garageBody.receiveShadow = true;
   startFrame.add(garageBody);
-  const garageRoof = new THREE.Mesh(track(new THREE.BoxGeometry(14.5, 0.65, 65)), roofMat);
-  garageRoof.position.set(pitSign * 30, 6.5, 20);
+  const garageRoof = new THREE.Mesh(track(new THREE.BoxGeometry(14.5, 0.65, 152)), roofMat);
+  garageRoof.position.set(pitSign * 34.8, 6.5, pitCenterZ);
   garageRoof.castShadow = true;
   startFrame.add(garageRoof);
 
   const initPrimary = team?.primaryColor ?? '#e10600';
   const initAccent = team?.accentColor ?? '#ffffff';
   const stripeMat = track(new THREE.MeshStandardMaterial({ color: initPrimary, roughness: 0.35 }));
-  const garageStripe = new THREE.Mesh(track(new THREE.BoxGeometry(0.4, 0.55, 62.5)), stripeMat);
-  garageStripe.position.set(pitSign * 24.8, 5.6, 20);
-  startFrame.add(garageStripe);
+  const playerGarageStripe = new THREE.Mesh(track(new THREE.BoxGeometry(0.4, 0.55, 11.4)), stripeMat);
+  playerGarageStripe.position.set(pitSign * 29.6, 5.6, playerBayZ);
+  startFrame.add(playerGarageStripe);
+
+  // Shared recessed garage door geometry for all 11 bays
+  const doorGeo = track(new THREE.PlaneGeometry(7.8, 3.0));
+  const dividerGeo = track(new THREE.BoxGeometry(0.45, 6.0, 0.45));
+  const fasciaGeo = track(new THREE.PlaneGeometry(10.8, 2.1));
 
   const { canvas: garageSignCanvas, texture: garageSignTex } = createGarageSignTexture(
     team?.name ?? 'Scuderia Apex',
@@ -1022,59 +1123,123 @@ export function buildCircuitScene(
       metalness: 0.15,
     })
   );
-  const garageSignMesh = new THREE.Mesh(track(new THREE.PlaneGeometry(34, 4.4)), garageSignMat);
-  garageSignMesh.rotation.y = pitSign === -1 ? Math.PI / 2 : -Math.PI / 2;
-  garageSignMesh.position.set(pitSign * 24.72, 3.2, 20);
-  startFrame.add(garageSignMesh);
+
+  const rivalPitBeaconMats: THREE.MeshStandardMaterial[] = [];
+  const rivalBeaconPostGeo = track(new THREE.BoxGeometry(0.28, 6.2, 0.28));
+  const rivalBeaconBulbGeo = track(new THREE.BoxGeometry(1.15, 0.65, 2.4));
+
+  for (let bayIdx = 0; bayIdx < 11; bayIdx++) {
+    const lz = getPitBayLocalZ(bayIdx);
+
+    const door = new THREE.Mesh(doorGeo, garageDoorMat);
+    door.rotation.y = pitSign === -1 ? Math.PI / 2 : -Math.PI / 2;
+    door.position.set(pitSign * 29.74, 1.5, lz);
+    startFrame.add(door);
+
+    const divider = new THREE.Mesh(dividerGeo, steelMat);
+    divider.position.set(pitSign * 29.65, 3.0, lz + 6.0);
+    startFrame.add(divider);
+
+    if (bayIdx === PLAYER_PIT_BAY_INDEX) {
+      const garageSignMesh = new THREE.Mesh(fasciaGeo, garageSignMat);
+      garageSignMesh.rotation.y = pitSign === -1 ? Math.PI / 2 : -Math.PI / 2;
+      garageSignMesh.position.set(pitSign * 29.52, 4.15, lz);
+      startFrame.add(garageSignMesh);
+    } else {
+      const cfg = RIVAL_CONFIGS[bayIdx];
+      const { texture: rTex } = createGarageSignTexture(
+        cfg.name.replace(/\s*#\d+$/, ''),
+        cfg.number,
+        cfg.color,
+        cfg.accent,
+        maxAnisotropy
+      );
+      track(rTex);
+      const rSignMat = track(
+        new THREE.MeshStandardMaterial({ map: rTex, roughness: 0.36, metalness: 0.12 })
+      );
+      const rSignMesh = new THREE.Mesh(fasciaGeo, rSignMat);
+      rSignMesh.rotation.y = pitSign === -1 ? Math.PI / 2 : -Math.PI / 2;
+      rSignMesh.position.set(pitSign * 29.52, 4.15, lz);
+      startFrame.add(rSignMesh);
+
+      const rStripe = new THREE.Mesh(
+        track(new THREE.BoxGeometry(0.4, 0.55, 11.4)),
+        track(new THREE.MeshStandardMaterial({ color: cfg.color, roughness: 0.35 }))
+      );
+      rStripe.position.set(pitSign * 29.6, 5.6, lz);
+      startFrame.add(rStripe);
+
+      // Tall overhead bay beacon that flashes bright above the garage roof when this rival pits
+      const rBeaconMat = track(
+        new THREE.MeshStandardMaterial({
+          color: cfg.color,
+          emissive: cfg.color,
+          emissiveIntensity: 0.2,
+          roughness: 0.25,
+        })
+      );
+      rivalPitBeaconMats.push(rBeaconMat);
+      const rPost = new THREE.Mesh(rivalBeaconPostGeo, steelMat);
+      rPost.position.set(pitSign * 28.9, 4.1, lz - 4.2);
+      startFrame.add(rPost);
+      const rBulb = new THREE.Mesh(rivalBeaconBulbGeo, rBeaconMat);
+      rBulb.position.set(pitSign * 28.9, 7.25, lz - 4.2);
+      startFrame.add(rBulb);
+    }
+  }
 
   // Main Grandstand opposite the pit lane (only if clear enough on custom tracks)
   let showStand = true;
   if (isCustom) {
-    const standWp = localToWorldXZ(standSign * 25, 25);
-    for (let i = 0; i < samplePoints.length; i += 2) {
-      const t = i / Math.max(1, samplePoints.length - 1);
-      if (t < 0.14 || t > 0.86) continue;
-      const sp = samplePoints[i];
-      if (Math.hypot(standWp.x - sp.x, standWp.z - sp.z) < 28) {
-        showStand = false;
-        break;
+    for (const sz of [30, 78, 126]) {
+      const standWp = localToWorldXZ(standSign * 31, sz);
+      for (let i = 0; i < samplePoints.length; i += 2) {
+        const t = i / Math.max(1, samplePoints.length - 1);
+        if (t < 0.19 || t > 0.86) continue;
+        const sp = samplePoints[i];
+        if (Math.hypot(standWp.x - sp.x, standWp.z - sp.z) < 32) {
+          showStand = false;
+          break;
+        }
       }
+      if (!showStand) break;
     }
   }
   if (showStand) {
-    const standBase = new THREE.Mesh(track(new THREE.BoxGeometry(14, 2.2, 68)), concreteMat);
-    standBase.position.set(standSign * 25, 1.1, 25);
+    const standLen = 124;
+    const standZ = 78;
+    const standBase = new THREE.Mesh(track(new THREE.BoxGeometry(14, 2.2, standLen)), concreteMat);
+    standBase.position.set(standSign * 31, 1.1, standZ);
     standBase.castShadow = true;
     startFrame.add(standBase);
     const tierColors = [initPrimary, '#f8fafc', '#1e293b', initPrimary];
     for (let i = 0; i < 4; i++) {
       const tier = new THREE.Mesh(
-        track(new THREE.BoxGeometry(3.2, 1.4, 68)),
+        track(new THREE.BoxGeometry(3.2, 1.4, standLen)),
         track(new THREE.MeshStandardMaterial({ color: tierColors[i], roughness: 0.75 }))
       );
-      tier.position.set(standSign * (20 + i * 3.1), 2.6 + i * 1.4, 25);
+      tier.position.set(standSign * (26 + i * 3.1), 2.6 + i * 1.4, standZ);
       tier.castShadow = true;
       tier.receiveShadow = true;
       startFrame.add(tier);
     }
-    const standCanopy = new THREE.Mesh(track(new THREE.BoxGeometry(16, 0.5, 70)), roofMat);
-    standCanopy.position.set(standSign * 26, 9.8, 25);
+    const standCanopy = new THREE.Mesh(track(new THREE.BoxGeometry(16, 0.5, standLen + 4)), roofMat);
+    standCanopy.position.set(standSign * 32, 9.8, standZ);
     standCanopy.rotation.z = -standSign * 0.14;
     standCanopy.castShadow = true;
     startFrame.add(standCanopy);
   }
 
-  // Compute dynamic DRS Zone (longest straightaway on custom tracks, classic back straight on Normal Track)
-  let drsLineX = 240;
-  let drsLineZ = DRS_ZONE.lineZ;
-  let drsLineAngle = 0;
-  let drsStartT = 0.36;
-  let drsEndT = 0.56;
+  // Compute dynamic DRS Zone directly on the spline (back straight on Normal Track, longest straight on custom)
+  let drsMidT = 0.56;
+  let drsStartT = 0.46;
+  let drsEndT = 0.66;
 
   if (isCustom) {
     let bestStraightScore = -Infinity;
-    let bestT = 0.5;
-    for (let t = 0.2; t <= 0.82; t += 0.015) {
+    let bestT = 0.55;
+    for (let t = 0.24; t <= 0.82; t += 0.015) {
       const ta = curve.getTangentAt((t - 0.05 + 1) % 1).normalize();
       const tb = curve.getTangentAt((t + 0.05) % 1).normalize();
       const score = ta.dot(tb);
@@ -1083,14 +1248,16 @@ export function buildCircuitScene(
         bestT = t;
       }
     }
-    const midPt = curve.getPointAt(bestT);
-    const midTan = curve.getTangentAt(bestT).normalize();
-    drsLineX = midPt.x;
-    drsLineZ = midPt.z;
-    drsLineAngle = Math.atan2(midTan.x, midTan.z);
-    drsStartT = Math.max(0.14, bestT - 0.08);
+    drsMidT = bestT;
+    drsStartT = Math.max(0.2, bestT - 0.08);
     drsEndT = Math.min(0.88, bestT + 0.08);
   }
+
+  const drsMidPt = curve.getPointAt(drsMidT);
+  const drsMidTan = curve.getTangentAt(drsMidT).normalize();
+  const drsLineX = drsMidPt.x;
+  const drsLineZ = drsMidPt.z;
+  const drsLineAngle = Math.atan2(drsMidTan.x, drsMidTan.z);
 
   const drsLineMat = track(
     new THREE.MeshStandardMaterial({
@@ -1103,33 +1270,78 @@ export function buildCircuitScene(
     })
   );
   const drsBoardTex = track(createDrsBoardTexture(maxAnisotropy));
-  const drsBoardMat = track(new THREE.MeshStandardMaterial({ map: drsBoardTex, roughness: 0.35 }));
+  const drsBoardMat = track(
+    new THREE.MeshStandardMaterial({
+      map: drsBoardTex,
+      roughness: 0.32,
+      metalness: 0.12,
+    })
+  );
+  const drsFrameMat = track(
+    new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.55, metalness: 0.35 })
+  );
   const drsGantry = new THREE.Group();
   drsGantry.position.set(drsLineX, 0, drsLineZ);
   drsGantry.rotation.y = drsLineAngle;
 
-  const drsLine = new THREE.Mesh(track(new THREE.PlaneGeometry(ROAD_HALF_WIDTH * 1.98, 2.8)), drsLineMat);
+  const drsLine = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(ROAD_HALF_WIDTH * 1.98, 2.8)),
+    drsLineMat
+  );
   drsLine.rotation.x = -Math.PI / 2;
   drsLine.position.y = 0.048;
   drsGantry.add(drsLine);
 
-  for (const sx of [-13.4, 13.4]) {
-    const p = new THREE.Mesh(track(new THREE.BoxGeometry(0.9, 7.2, 0.9)), steelMat);
-    p.position.set(sx, 3.6, 0);
+  // Full-width gantry pillars & footings anchored solidly beside the wider kerbs
+  const pillarGeo = track(new THREE.BoxGeometry(0.95, 8.2, 0.95));
+  const footGeo = track(new THREE.BoxGeometry(1.7, 0.45, 1.7));
+  for (const sx of [-17.0, 17.0]) {
+    const p = new THREE.Mesh(pillarGeo, steelMat);
+    p.position.set(sx, 4.1, 0);
     p.castShadow = true;
     drsGantry.add(p);
+
+    const foot = new THREE.Mesh(footGeo, concreteMat);
+    foot.position.set(sx, 0.225, 0);
+    drsGantry.add(foot);
   }
-  const drsSign = new THREE.Mesh(track(new THREE.BoxGeometry(14, 2.8, 0.7)), drsBoardMat);
-  drsSign.position.set(0, 7.1, 0);
-  drsGantry.add(drsSign);
+
+  // Full-width horizontal crossbar connecting both pillars
+  const drsBeam = new THREE.Mesh(track(new THREE.BoxGeometry(35.0, 0.85, 1.15)), steelMat);
+  drsBeam.position.set(0, 7.9, 0);
+  drsBeam.castShadow = true;
+  drsGantry.add(drsBeam);
+
+  // Wide centered banner housing mounted solidly beneath the crossbar
+  const drsHousing = new THREE.Mesh(track(new THREE.BoxGeometry(26.0, 2.6, 0.52)), drsFrameMat);
+  drsHousing.position.set(0, 6.75, 0);
+  drsHousing.castShadow = true;
+  drsGantry.add(drsHousing);
+
+  // Thin emerald accent bar running across the bottom of the gantry banner
+  const drsTrim = new THREE.Mesh(track(new THREE.BoxGeometry(26.2, 0.22, 0.58)), drsLineMat);
+  drsTrim.position.set(0, 5.45, 0);
+  drsGantry.add(drsTrim);
+
+  // Dedicated front & back sign faces so "DRS ZONE" is never stretched on sides/top
+  const drsFaceGeo = track(new THREE.PlaneGeometry(25.0, 2.3));
+  const drsFaceBack = new THREE.Mesh(drsFaceGeo, drsBoardMat);
+  drsFaceBack.position.set(0, 6.75, -0.28);
+  drsFaceBack.rotation.y = Math.PI;
+  drsGantry.add(drsFaceBack);
+
+  const drsFaceFront = new THREE.Mesh(drsFaceGeo, drsBoardMat);
+  drsFaceFront.position.set(0, 6.75, 0.28);
+  drsGantry.add(drsFaceFront);
+
   root.add(drsGantry);
 
   // Convert local start/pit coordinates into world space for engine metadata
   const startLineWorld = localToWorldXZ(0, 12.2);
   const pitBoxWorld = localToWorldXZ(pitLocalX, PIT_BOX_POS.z);
 
-  // Instanced trackside trees (safe distance from road & pit lane)
-  const treeCount = 160;
+  // Instanced trackside trees (safe distance from road, FULL 11-bay pit lane, & grandstand)
+  const treeCount = 210;
   const trunkGeo = track(new THREE.CylinderGeometry(0.45, 0.7, 3.8, 7));
   const trunkMat = track(new THREE.MeshStandardMaterial({ color: '#5b3f2b', roughness: 0.95 }));
   const canopyGeo = track(new THREE.ConeGeometry(3.1, 7.2, 8));
@@ -1155,24 +1367,31 @@ export function buildCircuitScene(
     return seed / 4294967296;
   };
 
-  const padMinX = minX - 100;
-  const padSpanX = maxX - minX + 200;
-  const padMinZ = minZ - 100;
-  const padSpanZ = maxZ - minZ + 200;
+  const padMinX = minX - 115;
+  const padSpanX = maxX - minX + 230;
+  const padMinZ = minZ - 115;
+  const padSpanZ = maxZ - minZ + 230;
+
+  const worldToLocalXZ = (wx: number, wz: number) => {
+    const dx = wx - startPt.x;
+    const dz = wz - startPt.z;
+    return {
+      x: dx * Math.cos(startAngle) - dz * Math.sin(startAngle),
+      z: dx * Math.sin(startAngle) + dz * Math.cos(startAngle),
+    };
+  };
 
   let attempts = 0;
-  while (placed < treeCount && attempts < 2200) {
+  while (placed < treeCount && attempts < 3000) {
     attempts++;
     const x = padMinX + rand() * padSpanX;
     const z = padMinZ + rand() * padSpanZ;
 
-    // Avoid pit lane & grandstand footprint around start straight
-    const dxPit = x - pitBoxWorld.x;
-    const dzPit = z - pitBoxWorld.z;
-    if (dxPit * dxPit + dzPit * dzPit < 54 * 54) continue;
-    const dxStart = x - startLineWorld.x;
-    const dzStart = z - startLineWorld.z;
-    if (dxStart * dxStart + dzStart * dzStart < 48 * 48) continue;
+    // Exclude entire wider pit lane + garages + grandstand corridor along start straight
+    const loc = worldToLocalXZ(x, z);
+    if (loc.z > PIT_LANE_START_Z - 18 && loc.z < PIT_LANE_END_Z + 18 && Math.abs(loc.x) < 58) {
+      continue;
+    }
 
     let minDistSq = Infinity;
     for (let i = 0; i < samplePoints.length; i += 4) {
@@ -1182,7 +1401,7 @@ export function buildCircuitScene(
       const d2 = dx * dx + dz * dz;
       if (d2 < minDistSq) minDistSq = d2;
     }
-    if (minDistSq < 25 * 25) continue;
+    if (minDistSq < 30 * 30) continue;
 
     const s = 0.85 + rand() * 0.65;
     dummy.position.set(x, 1.9 * s, z);
@@ -1207,10 +1426,10 @@ export function buildCircuitScene(
   canopies.computeBoundingSphere();
   root.add(trunks, canopies);
 
-  // Instanced trackside apex bollards around outer corners
+  // Instanced trackside apex bollards around outer corners (clear of wider track & entire pit lane)
   const bollardGeo = track(new THREE.CylinderGeometry(0.28, 0.34, 0.95, 8));
   const bollardMat = track(new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.45 }));
-  const bollardCount = 65;
+  const bollardCount = 90;
   const bollards = new THREE.InstancedMesh(bollardGeo, bollardMat, bollardCount);
   const up = new THREE.Vector3(0, 1, 0);
   for (let i = 0; i < bollardCount; i++) {
@@ -1219,9 +1438,10 @@ export function buildCircuitScene(
     const tangent = curve.getTangentAt(t).normalize();
     const right = new THREE.Vector3().crossVectors(tangent, up).normalize();
     const side = i % 2 === 0 ? 1 : -1;
-    const px = pt.x + right.x * side * 14.5;
-    const pz = pt.z + right.z * side * 14.5;
-    if (Math.hypot(px - pitBoxWorld.x, pz - pitBoxWorld.z) < 42) {
+    const px = pt.x + right.x * side * 18.2;
+    const pz = pt.z + right.z * side * 18.2;
+    const loc = worldToLocalXZ(px, pz);
+    if (loc.z > PIT_LANE_START_Z - 12 && loc.z < PIT_LANE_END_Z + 12 && Math.abs(loc.x) < 48) {
       dummy.position.set(0, -10, 0);
       dummy.scale.set(0.01, 0.01, 0.01);
     } else {
@@ -1249,6 +1469,9 @@ export function buildCircuitScene(
     pitBoxT: 0.02,
     pitSide,
     pitLocalX,
+    pitLaneStartZ: PIT_LANE_START_Z,
+    pitLaneEndZ: PIT_LANE_END_Z,
+    pitBays,
     drsStartT,
     drsEndT,
     drsLineX,
@@ -1265,6 +1488,7 @@ export function buildCircuitScene(
     startLightMats,
     drsLineMat,
     pitBeaconMat,
+    rivalPitBeaconMats,
     samplePoints,
     updateGarageSign: (teamName: string, teamNumber: string, primaryColor: string, accentColor: string) => {
       stripeMat.color.set(primaryColor);

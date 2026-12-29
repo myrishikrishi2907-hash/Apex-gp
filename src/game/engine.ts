@@ -6,6 +6,7 @@ import {
   buildCircuitScene,
   createF1CarMesh,
   createPitCrew,
+  createPitTagSprite,
   type CircuitBuild,
   type F1CarRig,
   type PitCrewRig,
@@ -27,11 +28,13 @@ import {
   getCarById,
   getCombinedCarStats,
   getEngineById,
+  getPitBayLocalZ,
   getTyreById,
   MIN_CUSTOM_WAYPOINTS,
-  PIT_MAX_ENTRY_SPEED,
+  PIT_LANE_SPEED_LIMIT,
   PIT_TRIGGER_RADIUS,
   PLAYER_CONFIG,
+  PLAYER_PIT_BAY_INDEX,
   QUALIFYING_DURATION_MS,
   RIVAL_CONFIGS,
   ROAD_HALF_WIDTH,
@@ -83,8 +86,16 @@ interface RivalRuntime {
   pitLaps: number[];
   pittedLaps: number[];
   inPit: boolean;
+  pitStage: 'none' | 'entry' | 'service' | 'exit';
+  pitLocalZ: number;
   pitTimer: number;
-  qualiLapMs: number;
+  qualiLapMs: number; // projected fallback before a flying lap completes
+  qualiBestMs: number | null; // actual live completed lap time
+  qualiLapStartMs: number;
+  qualiPaceMult: number;
+  bayIndex: number; // 0..9 (player is bay 10 at the end of pit lane)
+  pitCrew: PitCrewRig;
+  pitTag: { sprite: THREE.Sprite; dispose: () => void };
   rig: F1CarRig;
 }
 
@@ -167,7 +178,9 @@ export class F1GameEngine {
   private handbrakeActive = false;
   private drsFlapAngle = 0;
   private inPit = false;
+  private inPitLane = false;
   private pitTimer = 0;
+  private pitExitCooldown = 0;
   private pitHint = false;
   private lap = 1;
   private totalLaps = DEFAULT_LAPS;
@@ -182,20 +195,28 @@ export class F1GameEngine {
   private equippedEngineId = ENGINE_CATALOG[0].id;
   private ownedTyreIds: TyreId[] = ['soft'];
   private activeTyreId: TyreId = 'soft';
-  private ownedAccessoryIds: string[] = ['aero-1', 'brakes-1', 'ers-1'];
+  private ownedAccessoryIds: string[] = ['aero-1', 'brakes-1', 'ers-1', 'crash-2'];
   private equippedAccessoryIds: Record<AccessorySlot, string> = { ...DEFAULT_EQUIPPED_ACCESSORIES };
   private qualifyingTimeLeftMs = QUALIFYING_DURATION_MS;
+  private qualifyingElapsedMs = 0;
   private qualifyingBestMs: number | null = null;
   private qualifyingTargetMs = 0;
   private qualifyingResults: QualifyingEntry[] = [];
   private startingGridOrder: string[] = [];
   private pitStopMenuOpen = false;
   private rivalPitRadioCooldown = 0;
+  private rivalCrashCount = 0;
+  private crashPenaltyTimer = 0;
   private lastPayout: RacePayoutBreakdown | null = null;
   private pitCrewActive = false;
   private sectorPassed = false;
   private warnedTyres = false;
   private offTrack = false;
+  private lastOnTrackX = 0;
+  private lastOnTrackZ = 0;
+  private lastOnTrackAngle = 0;
+  private lastOnTrackT = 0;
+  private offTrackRecoverCooldown = 0;
   private crashRadioCooldown = 0;
   private lightTimer = 0;
   private lightsLit = 0;
@@ -319,12 +340,12 @@ export class F1GameEngine {
           );
           if (validAcc.length > 0) {
             this.ownedAccessoryIds = Array.from(
-              new Set(['aero-1', 'brakes-1', 'ers-1', ...validAcc])
+              new Set(['aero-1', 'brakes-1', 'ers-1', 'crash-2', ...validAcc])
             );
           }
         }
         if (parsed.equippedAccessoryIds) {
-          (['aero', 'brakes', 'ers'] as AccessorySlot[]).forEach((slot) => {
+          (['aero', 'brakes', 'ers', 'crash'] as AccessorySlot[]).forEach((slot) => {
             const candidate = parsed.equippedAccessoryIds?.[slot];
             if (candidate && this.ownedAccessoryIds.includes(candidate)) {
               const spec = getAccessoryById(candidate);
@@ -364,10 +385,10 @@ export class F1GameEngine {
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
 
-    // Scene & fog matching horizon
+    // Scene & fog matching horizon (tuned for extended GP circuit)
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#9ec5e6');
-    this.scene.fog = new THREE.FogExp2('#b9d6ee', 0.0021);
+    this.scene.fog = new THREE.FogExp2('#b9d6ee', 0.00145);
 
     // Studio RoomEnvironment for realistic metallic & clearcoat reflections
     const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -376,7 +397,7 @@ export class F1GameEngine {
 
     // Camera
     const aspect = (container.clientWidth || window.innerWidth) / Math.max(1, container.clientHeight || window.innerHeight);
-    this.camera = new THREE.PerspectiveCamera(62, aspect, 0.25, 1100);
+    this.camera = new THREE.PerspectiveCamera(62, aspect, 0.25, 1650);
 
     // Warm/cool 3-point outdoor lighting rig
     const hemi = new THREE.HemisphereLight('#bfe0ff', '#315938', 0.92);
@@ -431,6 +452,18 @@ export class F1GameEngine {
     this.rivals = RIVAL_CONFIGS.map((cfg, idx) => {
       const rig = createF1CarMesh(cfg.color, cfg.accent, this.shadowTex);
       this.scene.add(rig.root);
+      const bayIndex = idx;
+      const bay = this.circuit.meta.pitBays[bayIndex] ?? {
+        x: this.circuit.meta.pitBoxX,
+        z: this.circuit.meta.pitBoxZ,
+        angle: this.circuit.meta.pitBoxAngle,
+      };
+      const pitCrew = createPitCrew(cfg.color, cfg.accent);
+      pitCrew.root.position.set(bay.x, 0, bay.z);
+      pitCrew.root.rotation.y = bay.angle;
+      this.scene.add(pitCrew.root);
+      const pitTag = createPitTagSprite(`#${cfg.number}`, cfg.color);
+      rig.root.add(pitTag.sprite);
       return {
         id: cfg.id,
         name: cfg.name,
@@ -441,7 +474,7 @@ export class F1GameEngine {
         speed: 0,
         baseSpeed: cfg.speed,
         t: 0.992 - idx * 0.009,
-        laneOffset: idx % 2 === 0 ? -4.2 : 4.2,
+        laneOffset: idx % 2 === 0 ? -4.8 : 4.8,
         lap: 1,
         sectorPassed: false,
         finished: false,
@@ -449,8 +482,16 @@ export class F1GameEngine {
         pitLaps: [],
         pittedLaps: [],
         inPit: false,
+        pitStage: 'none',
+        pitLocalZ: 0,
         pitTimer: 0,
         qualiLapMs: 0,
+        qualiBestMs: null,
+        qualiLapStartMs: 0,
+        qualiPaceMult: 0.94 + Math.random() * 0.1,
+        bayIndex,
+        pitCrew,
+        pitTag,
         rig,
       };
     });
@@ -545,38 +586,59 @@ export class F1GameEngine {
     this.lastPayout = null;
     this.pitStopMenuOpen = false;
     this.qualifyingTimeLeftMs = QUALIFYING_DURATION_MS;
+    this.qualifyingElapsedMs = 0;
     this.qualifyingBestMs = null;
     this.qualifyingResults = [];
     this.startingGridOrder = [];
+    this.rivalCrashCount = 0;
+    this.crashPenaltyTimer = 0;
 
     const curveLen = Math.max(120, this.circuit.curve.getLength());
     const diffCfg = DIFFICULTY_CONFIGS[this.difficulty];
     let fastest = Infinity;
-    this.rivals.forEach((r) => {
-      const jitter = 0.96 + Math.random() * 0.08;
-      const effectiveSpeed = Math.max(24, r.baseSpeed * diffCfg.aiSpeedMultiplier * 0.86 * jitter);
+    this.rivals.forEach((r, idx) => {
+      r.qualiPaceMult = 0.92 + Math.random() * 0.12;
+      const effectiveSpeed = Math.max(24, r.baseSpeed * diffCfg.aiSpeedMultiplier * 0.9 * r.qualiPaceMult);
       r.qualiLapMs = Math.round((curveLen / effectiveSpeed) * 1000);
-      r.rig.root.visible = false;
+      r.qualiBestMs = null;
+      r.qualiLapStartMs = 0;
+      r.pitLaps = [];
+      r.pittedLaps = [];
+      r.inPit = false;
+      r.pitStage = 'none';
+      r.pitTimer = 0;
+      r.pitTag.sprite.visible = false;
+      r.sectorPassed = false;
+      // Spread rivals cleanly on track so everyone runs live qualifying laps
+      const spreadT = (0.04 + idx * 0.085) % 1;
+      const pt = this.circuit.curve.getPointAt(spreadT);
+      const tangent = this.circuit.curve.getTangentAt(spreadT).normalize();
+      const nx = -tangent.z;
+      const nz = tangent.x;
+      r.laneOffset = idx % 2 === 0 ? -4.2 : 4.2;
+      r.x = pt.x + nx * r.laneOffset;
+      r.z = pt.z + nz * r.laneOffset;
+      r.angle = Math.atan2(tangent.x, tangent.z);
+      r.speed = r.baseSpeed * diffCfg.aiSpeedMultiplier * 0.65;
+      r.t = spreadT;
+      r.rig.root.visible = true;
+      r.rig.root.position.set(r.x, 0, r.z);
+      r.rig.root.rotation.y = r.angle;
       if (r.qualiLapMs < fastest) fastest = r.qualiLapMs;
     });
-    this.qualifyingTargetMs = Number.isFinite(fastest) ? fastest : 18000;
+    this.qualifyingTargetMs = Number.isFinite(fastest) ? fastest : 22000;
 
     this.phase = 'qualifying';
     this.lapStartMs = performance.now();
     this.triggerRadio(
-      'Qualifying: 1:00 to set your fastest lap! Lesser time = higher grid slot.',
+      'Qualifying live! Rivals are on track — 1:00 for fastest lap!',
       'cyan',
       true
     );
     this.emitHud(true);
   }
 
-  public finishQualifying(): void {
-    if (this.phase !== 'qualifying') return;
-    this.pSpeed = 0;
-    this.drsActive = false;
-    this.handbrakeActive = false;
-
+  private getQualifyingStandings(includeFallback: boolean): QualifyingEntry[] {
     const entries: {
       id: string;
       name: string;
@@ -596,7 +658,7 @@ export class F1GameEngine {
         name: r.name,
         color: r.color,
         isPlayer: false,
-        lapTimeMs: r.qualiLapMs,
+        lapTimeMs: r.qualiBestMs ?? (includeFallback ? r.qualiLapMs : null),
       })),
     ];
 
@@ -607,7 +669,16 @@ export class F1GameEngine {
       return a.lapTimeMs - b.lapTimeMs;
     });
 
-    this.qualifyingResults = entries.map((e, idx) => ({ ...e, position: idx + 1 }));
+    return entries.map((e, idx) => ({ ...e, position: idx + 1 }));
+  }
+
+  public finishQualifying(): void {
+    if (this.phase !== 'qualifying') return;
+    this.pSpeed = 0;
+    this.drsActive = false;
+    this.handbrakeActive = false;
+
+    this.qualifyingResults = this.getQualifyingStandings(true);
     this.startingGridOrder = this.qualifyingResults.map((e) => e.id);
     this.rivals.forEach((r) => {
       r.rig.root.visible = true;
@@ -658,6 +729,10 @@ export class F1GameEngine {
         this.pAngle = angle;
         this.pSplineT = safeT;
         this.pLastSplineT = safeT;
+        this.lastOnTrackX = wx;
+        this.lastOnTrackZ = wz;
+        this.lastOnTrackAngle = angle;
+        this.lastOnTrackT = safeT;
         this.playerRig.root.position.set(this.px, 0, this.pz);
         this.playerRig.root.rotation.y = this.pAngle;
       } else {
@@ -677,7 +752,9 @@ export class F1GameEngine {
           r.pitLaps = scheduleRivalPitLaps(this.totalLaps, rIdx);
           r.pittedLaps = [];
           r.inPit = false;
+          r.pitStage = 'none';
           r.pitTimer = 0;
+          r.pitTag.sprite.visible = false;
           r.rig.root.visible = true;
           r.rig.root.position.set(r.x, 0, r.z);
           r.rig.root.rotation.y = r.angle;
@@ -959,6 +1036,13 @@ export class F1GameEngine {
     this.refreshSplineLookup();
     this.pitCrew.root.position.set(this.circuit.meta.pitBoxX, 0, this.circuit.meta.pitBoxZ);
     this.pitCrew.root.rotation.y = this.circuit.meta.pitBoxAngle;
+    this.rivals.forEach((r) => {
+      const bay = this.circuit.meta.pitBays[r.bayIndex];
+      if (bay) {
+        r.pitCrew.root.position.set(bay.x, 0, bay.z);
+        r.pitCrew.root.rotation.y = bay.angle;
+      }
+    });
     this.resetPositions();
     if (this.phase === 'garage') {
       this.playerRig.root.position.set(this.circuit.meta.pitBoxX, 0, this.circuit.meta.pitBoxZ);
@@ -1049,13 +1133,22 @@ export class F1GameEngine {
     this.handbrakeActive = false;
     this.drsFlapAngle = 0;
     this.inPit = false;
+    this.inPitLane = false;
     this.pitTimer = 0;
+    this.pitExitCooldown = 0;
     this.pitHint = false;
     this.lap = 1;
     this.sectorPassed = false;
     this.warnedTyres = false;
     this.offTrack = false;
+    this.lastOnTrackX = m.startX;
+    this.lastOnTrackZ = m.startZ;
+    this.lastOnTrackAngle = m.startAngle;
+    this.lastOnTrackT = 0;
+    this.offTrackRecoverCooldown = 0;
     this.crashRadioCooldown = 0;
+    this.rivalCrashCount = 0;
+    this.crashPenaltyTimer = 0;
     this.lightTimer = 0;
     this.lightsLit = 0;
     this.lapStartMs = 0;
@@ -1085,7 +1178,9 @@ export class F1GameEngine {
       r.pitLaps = scheduleRivalPitLaps(this.totalLaps, idx);
       r.pittedLaps = [];
       r.inPit = false;
+      r.pitStage = 'none';
       r.pitTimer = 0;
+      r.pitTag.sprite.visible = false;
       r.rig.root.visible = true;
       r.rig.root.position.set(r.x, 0, r.z);
       r.rig.root.rotation.y = r.angle;
@@ -1137,6 +1232,7 @@ export class F1GameEngine {
       this.showcaseTime += dt;
       this.updateStartGantryVisuals();
       this.pitCrew.update(dt, 'idle', this.showcaseTime);
+      this.rivals.forEach((r) => r.pitCrew.update(dt, 'idle', this.showcaseTime));
       this.audio.updateEngine(0, false, false, false, false, stats.engine.pitchMult, stats.engine.filterBoost, stats.engine.wave);
       this.audio.updateSkid(false, 0);
       return;
@@ -1147,6 +1243,7 @@ export class F1GameEngine {
       this.playerRig.root.position.set(this.circuit.meta.pitBoxX, 0, this.circuit.meta.pitBoxZ);
       this.playerRig.root.rotation.y = this.circuit.meta.pitBoxAngle;
       this.pitCrew.update(dt, 'ready', this.showcaseTime);
+      this.rivals.forEach((r) => r.pitCrew.update(dt, 'idle', this.showcaseTime));
       this.audio.updateEngine(0, false, false, false, false, stats.engine.pitchMult, stats.engine.filterBoost, stats.engine.wave);
       this.audio.updateSkid(false, 0);
       return;
@@ -1189,6 +1286,7 @@ export class F1GameEngine {
     if (this.phase === 'racing') {
       this.totalRaceMs += dtMs;
     } else if (isQuali) {
+      this.qualifyingElapsedMs += dtMs;
       this.qualifyingTimeLeftMs = Math.max(0, this.qualifyingTimeLeftMs - dtMs);
       if (this.qualifyingTimeLeftMs <= 0) {
         this.finishQualifying();
@@ -1214,33 +1312,14 @@ export class F1GameEngine {
 
     // Dynamic Pit Box check using circuit.meta
     const m = this.circuit.meta;
+    this.pitExitCooldown = Math.max(0, this.pitExitCooldown - dt);
     const distPit = Math.hypot(this.px - m.pitBoxX, this.pz - m.pitBoxZ);
-    this.pitHint = distPit < 26 && this.tyreWear < 95 && !this.inPit && this.phase === 'racing';
-
-    if (
-      this.phase === 'racing' &&
-      distPit < PIT_TRIGGER_RADIUS &&
-      Math.abs(this.pSpeed) < PIT_MAX_ENTRY_SPEED &&
+    this.pitHint =
+      distPit < 26 &&
+      this.pitExitCooldown <= 0 &&
+      this.tyreWear < 99 &&
       !this.inPit &&
-      this.tyreWear < 95
-    ) {
-      // Pause race and ask player which purchased tyre to fit
-      this.phase = 'pitstop';
-      this.pitStopMenuOpen = true;
-      this.pSpeed = 0;
-      this.drsActive = false;
-      this.handbrakeActive = false;
-      this.px = m.pitBoxX;
-      this.pz = m.pitBoxZ;
-      this.pAngle = m.pitBoxAngle;
-      this.playerRig.root.position.set(this.px, 0, this.pz);
-      this.playerRig.root.rotation.y = this.pAngle;
-      this.triggerRadio('Box, box! Race paused — choose your tyres.', 'gold', true);
-      this.audio.updateEngine(0, false, false, true, false, stats.engine.pitchMult, stats.engine.filterBoost, stats.engine.wave);
-      this.audio.updateSkid(false, 0);
-      this.emitHud(true);
-      return;
-    }
+      this.phase === 'racing';
 
     this.showcaseTime += dt;
     if (this.inPit) {
@@ -1255,6 +1334,7 @@ export class F1GameEngine {
 
       if (this.pitTimer <= 0) {
         this.inPit = false;
+        this.pitExitCooldown = 3.0;
         this.tyreWear = 100;
         this.warnedTyres = false;
         this.triggerRadio(
@@ -1271,22 +1351,80 @@ export class F1GameEngine {
       this.pitCrew.update(dt, this.tyreWear < 40 ? 'ready' : 'idle', this.showcaseTime);
       this.circuit.pitBeaconMat.emissiveIntensity = this.tyreWear < 35 ? 1.4 : 0.65;
 
-      // Nearest track surface check + dynamic-side local-frame pit lane exemption
+      // Nearest track surface check + full 11-bay pit lane exemption
       const nearest = this.findNearestSpline(this.px, this.pz);
       const startLocal = this.worldToStartLocal(this.px, this.pz);
       const inPitLaneApron =
         startLocal.x > m.pitLocalX - 7.5 &&
         startLocal.x < m.pitLocalX + 7.5 &&
-        startLocal.z > -34 &&
-        startLocal.z < 76;
+        startLocal.z > m.pitLaneStartZ - 12 &&
+        startLocal.z < m.pitLaneEndZ + 12;
+      const wasInPitLane = this.inPitLane;
+      this.inPitLane = inPitLaneApron;
+      if (inPitLaneApron && !wasInPitLane && !this.inPit) {
+        if (this.pSpeed > 14) {
+          this.pSpeed = Math.max(12, Math.min(this.pSpeed * 0.48, 22));
+        }
+        this.triggerRadio(
+          'Your pit stop is at the end of the pit lane.',
+          'gold',
+          true
+        );
+      }
       this.offTrack = nearest.dist > ROAD_HALF_WIDTH + 2.2 && !inPitLaneApron;
+
+      // Remember exact point where the player last left the track
+      if (!this.offTrack && !inPitLaneApron) {
+        this.lastOnTrackX = this.px;
+        this.lastOnTrackZ = this.pz;
+        this.lastOnTrackAngle = this.pAngle;
+        this.lastOnTrackT = nearest.t;
+      }
+
+      // If player drives really far away from the track, bring them back where they left
+      this.offTrackRecoverCooldown = Math.max(0, this.offTrackRecoverCooldown - dt);
+      if (nearest.dist > 58 && !inPitLaneApron && this.offTrackRecoverCooldown <= 0) {
+        const pt = this.circuit.curve.getPointAt(this.lastOnTrackT);
+        const tan = this.circuit.curve.getTangentAt(this.lastOnTrackT).normalize();
+        this.px = THREE.MathUtils.lerp(pt.x, this.lastOnTrackX, 0.55);
+        this.pz = THREE.MathUtils.lerp(pt.z, this.lastOnTrackZ, 0.55);
+        this.pAngle = Math.atan2(tan.x, tan.z);
+        this.pSpeed = 0;
+        this.drsActive = false;
+        this.handbrakeActive = false;
+        this.offTrack = false;
+        this.pSplineT = this.lastOnTrackT;
+        this.pLastSplineT = this.lastOnTrackT;
+        this.offTrackRecoverCooldown = 1.8;
+        this.triggerRadio('Too far off track! Brought you back where you left.', 'cyan', true);
+      }
+
+      // 2-second stop-in-place crash penalty -> continue from where you crashed
+      const penaltyStopped = this.crashPenaltyTimer > 0 && this.phase === 'racing';
+      if (penaltyStopped) {
+        this.crashPenaltyTimer -= dt;
+        this.pSpeed = 0;
+        this.drsActive = false;
+        this.handbrakeActive = false;
+        if (this.crashPenaltyTimer <= 0) {
+          this.crashPenaltyTimer = 0;
+          this.rivalCrashCount = 0;
+          this.triggerRadio('Penalty clear! Continue from here.', 'green', true);
+        }
+      }
 
       const grip = this.tyreWear < 30 ? diffCfg.gripPenalty : 1.0;
       const grassMul = this.offTrack ? stats.offTrackGrip : 1.0;
       const topSpd =
         (stats.topSpeed + (this.drsActive ? stats.drsBonus : 0)) * grip * grassMul;
 
-      if (handbrake) {
+      if (inPitLaneApron && this.drsActive) {
+        this.drsActive = false;
+      }
+
+      if (penaltyStopped) {
+        this.pSpeed = 0;
+      } else if (handbrake) {
         // Space handbrake: hard rear lockup scrub & sharp hairpin rotation
         if (this.drsActive) {
           this.drsActive = false;
@@ -1303,18 +1441,59 @@ export class F1GameEngine {
         this.pSpeed *= Math.max(0, 1 - dt * (this.offTrack ? 1.8 : 0.85));
       }
 
+
       // Right-handed Three.js steering: decreasing Y-rotation turns RIGHT
-      if (Math.abs(this.pSpeed) > 0.8) {
+      if (!penaltyStopped && Math.abs(this.pSpeed) > 0.8) {
         const dirSign = this.pSpeed > 0 ? 1 : -1;
         const hbTurnBoost = handbrake ? 1.72 : 1.0;
         this.pAngle -=
           steerInput * stats.handling * hbTurnBoost * dt * dirSign * (grip < 1 ? 0.86 : 1);
       }
 
+      const prevLocal = startLocal;
       this.px += Math.sin(this.pAngle) * this.pSpeed * dt;
       this.pz += Math.cos(this.pAngle) * this.pSpeed * dt;
 
-      // Dynamic world boundary around active track bounds
+      // Touching or crossing the player's pit stop inside the pit lane snaps them back onto their box
+      if (this.phase === 'racing' && !this.inPit && this.pitExitCooldown <= 0 && this.tyreWear < 99) {
+        const currLocal = this.worldToStartLocal(this.px, this.pz);
+        const currInPitApron =
+          currLocal.x > m.pitLocalX - 7.5 &&
+          currLocal.x < m.pitLocalX + 7.5 &&
+          currLocal.z > m.pitLaneStartZ - 12 &&
+          currLocal.z < m.pitLaneEndZ + 12;
+        const playerBayZ = getPitBayLocalZ(PLAYER_PIT_BAY_INDEX);
+        const distPitAfter = Math.hypot(this.px - m.pitBoxX, this.pz - m.pitBoxZ);
+        const touchedPitStop =
+          (inPitLaneApron || currInPitApron) &&
+          (distPit < PIT_TRIGGER_RADIUS || distPitAfter < PIT_TRIGGER_RADIUS);
+        const crossedPitStop =
+          (inPitLaneApron || currInPitApron) &&
+          Math.abs(currLocal.x - m.pitLocalX) < 7.5 &&
+          ((prevLocal.z <= playerBayZ && currLocal.z >= playerBayZ) ||
+            (prevLocal.z >= playerBayZ && currLocal.z <= playerBayZ));
+
+        if (touchedPitStop || crossedPitStop) {
+          this.phase = 'pitstop';
+          this.pitStopMenuOpen = true;
+          this.pSpeed = 0;
+          this.drsActive = false;
+          this.handbrakeActive = false;
+          this.inPitLane = true;
+          this.px = m.pitBoxX;
+          this.pz = m.pitBoxZ;
+          this.pAngle = m.pitBoxAngle;
+          this.playerRig.root.position.set(this.px, 0, this.pz);
+          this.playerRig.root.rotation.y = this.pAngle;
+          this.triggerRadio('Box, box! Race paused — choose your tyres.', 'gold', true);
+          this.audio.updateEngine(0, false, false, true, false, stats.engine.pitchMult, stats.engine.filterBoost, stats.engine.wave);
+          this.audio.updateSkid(false, 0);
+          this.emitHud(true);
+          return;
+        }
+      }
+
+      // Safety world boundary far outside track bounds
       const rawPx = this.px;
       const rawPz = this.pz;
       this.px = THREE.MathUtils.clamp(this.px, m.bounds.minX - 110, m.bounds.maxX + 110);
@@ -1383,8 +1562,7 @@ export class F1GameEngine {
           if (this.qualifyingBestMs === null || completedLapMs < this.qualifyingBestMs) {
             this.qualifyingBestMs = completedLapMs;
           }
-          const fasterRivals = this.rivals.filter((rv) => rv.qualiLapMs < (this.qualifyingBestMs ?? Infinity)).length;
-          const provPos = fasterRivals + 1;
+          const provPos = this.getQualifyingStandings(false).find((e) => e.isPlayer)?.position ?? 1;
           this.triggerRadio(
             `Quali lap ${(completedLapMs / 1000).toFixed(2)}s — provisional P${provPos}!`,
             provPos === 1 ? 'green' : 'cyan',
@@ -1393,20 +1571,7 @@ export class F1GameEngine {
         } else if (this.lap >= this.totalLaps) {
           this.playerFinished = true;
           this.playerFinishOrder = this.nextFinishOrder++;
-          this.phase = 'finished';
-          this.drsActive = false;
-          this.handbrakeActive = false;
-          const pos = this.getPlayerPosition();
-          const payout = calculateRacePayout(pos, this.difficulty, this.totalLaps, this.cash);
-          this.cash = payout.newBalance;
-          this.lastPayout = payout;
-          this.persistEconomy();
-          this.triggerRadio(
-            `Checkered flag! P${pos} — earned ${formatMoney(payout.totalEarned)}!`,
-            'cyan',
-            false
-          );
-          this.audio.playFinishFanfare();
+          this.concludeRace(this.team.name, true);
         } else {
           this.lap += 1;
           const isFinal = this.lap === this.totalLaps;
@@ -1456,108 +1621,249 @@ export class F1GameEngine {
     this.crashRadioCooldown = Math.max(0, this.crashRadioCooldown - dt);
     this.rivalPitRadioCooldown = Math.max(0, this.rivalPitRadioCooldown - dt);
 
-    // Update AI Rivals along the smooth closed spline (hidden during solo qualifying)
-    if (!isQuali) {
-      const curveLen = this.circuit.curve.getLength();
-      this.rivals.forEach((r, idx) => {
-        if (r.inPit) {
+    // Update ALL 10 AI Rivals + their individual pit crews (live in BOTH qualifying and race!)
+    const curveLen = Math.max(120, this.circuit.curve.getLength());
+    const pitFastLocalX = m.pitLocalX - m.pitSide * 3.0;
+    this.rivals.forEach((r, idx) => {
+      const bay = m.pitBays[r.bayIndex];
+      const beaconMat = this.circuit.rivalPitBeaconMats[idx];
+
+      if (r.pitStage !== 'none' && bay) {
+        r.inPit = true;
+        r.pitTag.sprite.visible = true;
+        r.pitTag.sprite.position.y = 4.6 + Math.sin(this.showcaseTime * 6 + idx) * 0.25;
+        if (beaconMat) {
+          beaconMat.emissiveIntensity = 1.65 + Math.sin(this.showcaseTime * 11 + idx) * 0.85;
+        }
+
+        if (r.pitStage === 'entry') {
+          const entrySpeed = PIT_LANE_SPEED_LIMIT;
+          r.pitLocalZ += entrySpeed * dt;
+          r.speed = entrySpeed;
+          const distToBay = bay.localZ - r.pitLocalZ;
+          const targetLocalX = distToBay < 14 ? m.pitLocalX : pitFastLocalX;
+          const targetWorld = this.startLocalToWorld(targetLocalX, r.pitLocalZ);
+          const moveAngle = Math.atan2(targetWorld.x - r.x, targetWorld.z - r.z);
+          r.angle += wrapAngle(moveAngle - r.angle) * Math.min(1, dt * 7);
+          r.x = THREE.MathUtils.damp(r.x, targetWorld.x, 6.5, dt);
+          r.z = THREE.MathUtils.damp(r.z, targetWorld.z, 6.5, dt);
+
+          r.pitCrew.update(dt, 'ready', this.showcaseTime);
+
+          if (r.pitLocalZ >= bay.localZ) {
+            r.pitLocalZ = bay.localZ;
+            r.pitStage = 'service';
+            r.pitTimer = 3.8 + (idx % 3) * 0.45;
+            r.speed = 0;
+          }
+        } else if (r.pitStage === 'service') {
           r.pitTimer -= dt;
-          const bayZ = 10 + (idx % 4) * 10;
-          const bayWorld = this.startLocalToWorld(m.pitLocalX, bayZ);
-          r.x = THREE.MathUtils.damp(r.x, bayWorld.x, 6, dt);
-          r.z = THREE.MathUtils.damp(r.z, bayWorld.z, 6, dt);
-          const angDiff = wrapAngle(m.pitBoxAngle - r.angle);
-          r.angle += angDiff * Math.min(1, dt * 6);
+          r.x = THREE.MathUtils.damp(r.x, bay.x, 8, dt);
+          r.z = THREE.MathUtils.damp(r.z, bay.z, 8, dt);
+          r.angle += wrapAngle(bay.angle - r.angle) * Math.min(1, dt * 8);
           r.speed = 0;
 
+          r.pitCrew.update(dt, r.pitTimer < 0.5 ? 'release' : 'servicing', this.showcaseTime);
+
           if (r.pitTimer <= 0) {
-            r.inPit = false;
-            r.speed = r.baseSpeed * diffCfg.aiSpeedMultiplier * 0.55;
-            r.t = Math.min(0.12, (bayZ + 12) / Math.max(120, curveLen));
+            r.pitStage = 'exit';
+            r.pitLocalZ = bay.localZ;
           }
+        } else if (r.pitStage === 'exit') {
+          const exitSpeed = PIT_LANE_SPEED_LIMIT;
+          r.pitLocalZ += exitSpeed * dt;
+          r.speed = exitSpeed;
+          const distFromBay = r.pitLocalZ - bay.localZ;
+          const mergeOut = Math.max(0, (r.pitLocalZ - (m.pitLaneEndZ - 14)) / 20);
+          const targetLocalX =
+            distFromBay < 10
+              ? THREE.MathUtils.lerp(m.pitLocalX, pitFastLocalX, distFromBay / 10)
+              : THREE.MathUtils.lerp(pitFastLocalX, r.laneOffset, Math.min(1, mergeOut));
+          const targetWorld = this.startLocalToWorld(targetLocalX, r.pitLocalZ);
+          const moveAngle = Math.atan2(targetWorld.x - r.x, targetWorld.z - r.z);
+          r.angle += wrapAngle(moveAngle - r.angle) * Math.min(1, dt * 7);
+          r.x = THREE.MathUtils.damp(r.x, targetWorld.x, 7, dt);
+          r.z = THREE.MathUtils.damp(r.z, targetWorld.z, 7, dt);
 
-          r.rig.root.position.set(r.x, 0, r.z);
-          r.rig.root.rotation.y = r.angle;
-          return;
+          r.pitCrew.update(dt, 'idle', this.showcaseTime);
+
+          if (r.pitLocalZ >= m.pitLaneEndZ + 6) {
+            r.pitStage = 'none';
+            r.inPit = false;
+            r.pitTag.sprite.visible = false;
+            r.t = Math.min(0.28, (m.pitLaneEndZ + 6) / curveLen);
+            r.speed = r.baseSpeed * diffCfg.aiSpeedMultiplier * 0.72;
+          }
         }
 
-        const pacedBase = r.baseSpeed * diffCfg.aiSpeedMultiplier;
-        const targetSpeed = this.phase === 'finished' ? pacedBase * 0.45 : pacedBase;
-        r.speed = THREE.MathUtils.damp(r.speed, targetSpeed, 2.2, dt);
-
-        const prevT = r.t;
-        r.t = (r.t + (r.speed * dt) / curveLen) % 1;
-
-        if (r.t > 0.42 && r.t < 0.78) {
-          r.sectorPassed = true;
+        // Keep minimap/spline progress accurate while moving through pit lane
+        r.t = Math.min(0.25, Math.max(0, r.pitLocalZ / curveLen));
+        r.rig.root.position.set(r.x, 0, r.z);
+        r.rig.root.rotation.y = r.angle;
+        const pitWheelSpin = r.speed * dt * 2.1;
+        for (const w of r.rig.wheels) {
+          w.rotation.x += pitWheelSpin;
         }
-        if (r.sectorPassed && prevT > 0.85 && r.t < 0.15 && !r.finished && this.phase === 'racing') {
-          r.sectorPassed = false;
+        return;
+      }
+
+      r.pitTag.sprite.visible = false;
+      if (beaconMat) {
+        beaconMat.emissiveIntensity = 0.18;
+      }
+
+      // Rival's own crew stands ready if rival is scheduled to pit on this lap & nearing pit entry
+      const crewReady =
+        this.phase === 'racing' &&
+        !r.finished &&
+        r.pitLaps.includes(r.lap) &&
+        !r.pittedLaps.includes(r.lap) &&
+        r.t > 0.78;
+      r.pitCrew.update(dt, crewReady ? 'ready' : 'idle', this.showcaseTime);
+
+      const pacedBase = isQuali
+        ? r.baseSpeed * diffCfg.aiSpeedMultiplier * 0.92 * r.qualiPaceMult
+        : r.baseSpeed * diffCfg.aiSpeedMultiplier;
+      const targetSpeed = this.phase === 'finished' ? pacedBase * 0.45 : pacedBase;
+      r.speed = THREE.MathUtils.damp(r.speed, targetSpeed, 2.2, dt);
+
+      const prevT = r.t;
+      r.t = (r.t + (r.speed * dt) / curveLen) % 1;
+
+      if (r.t > 0.42 && r.t < 0.78) {
+        r.sectorPassed = true;
+      }
+      if (r.sectorPassed && prevT > 0.85 && r.t < 0.15) {
+        r.sectorPassed = false;
+        if (isQuali) {
+          const completed = this.qualifyingElapsedMs - r.qualiLapStartMs;
+          r.qualiLapStartMs = this.qualifyingElapsedMs;
+          if (completed > 4000) {
+            if (r.qualiBestMs === null || completed < r.qualiBestMs) {
+              r.qualiBestMs = Math.round(completed);
+              if (r.qualiBestMs < this.qualifyingTargetMs) {
+                this.qualifyingTargetMs = r.qualiBestMs;
+              }
+            }
+          }
+          // Vary pace slightly for next flying lap
+          r.qualiPaceMult = 0.92 + Math.random() * 0.12;
+        } else if (!r.finished && this.phase === 'racing') {
           if (r.lap >= this.totalLaps) {
             r.finished = true;
             r.finishOrder = this.nextFinishOrder++;
+            if (this.phase === 'racing' && !this.playerFinished) {
+              this.concludeRace(r.name, false);
+            }
           } else {
             r.lap += 1;
           }
         }
+      }
 
-        // Scheduled rival pit stop at pit entry window on assigned laps
-        if (
-          this.phase === 'racing' &&
-          !r.finished &&
-          r.pitLaps.includes(r.lap) &&
-          !r.pittedLaps.includes(r.lap) &&
-          r.t >= 0.005 &&
-          r.t <= 0.08
-        ) {
+      // Scheduled individual rival pit stop — visibly drives down the pit lane into their OWN bay
+      if (
+        this.phase === 'racing' &&
+        !r.finished &&
+        r.pitLaps.includes(r.lap) &&
+        !r.pittedLaps.includes(r.lap) &&
+        r.t >= 0.002 &&
+        r.t <= 0.06 &&
+        bay
+      ) {
+        const localPos = this.worldToStartLocal(r.x, r.z);
+        if (localPos.z < bay.localZ - 2) {
           r.pittedLaps.push(r.lap);
           r.inPit = true;
-          r.pitTimer = 2.0 + (idx % 3) * 0.35;
+          r.pitStage = 'entry';
+          r.pitLocalZ = Math.max(m.pitLaneStartZ + 2, localPos.z);
           if (this.rivalPitRadioCooldown <= 0) {
-            this.rivalPitRadioCooldown = 5.5;
-            this.triggerRadio(`${r.name} is boxing for fresh tyres!`, 'cyan', false);
+            this.rivalPitRadioCooldown = 4.2;
+            this.triggerRadio(`${r.name} pitting at Bay ${r.bayIndex + 1}!`, 'cyan', false);
           }
         }
+      }
 
-        const pt = this.circuit.curve.getPointAt(r.t);
-        const tangent = this.circuit.curve.getTangentAt(r.t).normalize();
-        const nx = -tangent.z;
-        const nz = tangent.x;
-        const tx = pt.x + nx * r.laneOffset;
-        const tz = pt.z + nz * r.laneOffset;
+      const pt = this.circuit.curve.getPointAt(r.t);
+      const tangent = this.circuit.curve.getTangentAt(r.t).normalize();
+      const nx = -tangent.z;
+      const nz = tangent.x;
+      const tx = pt.x + nx * r.laneOffset;
+      const tz = pt.z + nz * r.laneOffset;
 
-        const targetAng = Math.atan2(tangent.x, tangent.z);
-        const diff = wrapAngle(targetAng - r.angle);
-        r.angle += diff * Math.min(1, dt * 6.5);
-        r.x = THREE.MathUtils.damp(r.x, tx, 5, dt);
-        r.z = THREE.MathUtils.damp(r.z, tz, 5, dt);
+      const targetAng = Math.atan2(tangent.x, tangent.z);
+      const diff = wrapAngle(targetAng - r.angle);
+      r.angle += diff * Math.min(1, dt * 6.5);
+      r.x = THREE.MathUtils.damp(r.x, tx, 5, dt);
+      r.z = THREE.MathUtils.damp(r.z, tz, 5, dt);
 
-        // Gentle car-to-car separation with player
-        const dx = this.px - r.x;
-        const dz = this.pz - r.z;
-        const dist = Math.hypot(dx, dz);
-        if (dist > 0.01 && dist < 3.4 && this.phase === 'racing' && !this.inPit) {
-          const push = (3.4 - dist) * 0.5;
-          const ux = dx / dist;
-          const uz = dz / dist;
-          this.px += ux * push;
-          this.pz += uz * push;
-          this.pSpeed *= 0.94;
-          if (this.crashRadioCooldown <= 0) {
-            this.crashRadioCooldown = 3.2;
-            this.triggerRadio('Please be careful!', 'red', true);
-            this.audio.beep(95, 110, 'triangle', 0.08);
+      // Player-to-rival collision — ONLY penalize if the USER drives into the rival (never when rival hits user!)
+      const dx = this.px - r.x;
+      const dz = this.pz - r.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 0.01 && dist < 3.4 && isActiveDrive && !this.inPit) {
+        // Compute player heading & relative closing speed toward the rival
+        const toRivalX = (r.x - this.px) / dist;
+        const toRivalZ = (r.z - this.pz) / dist;
+        const pFwdX = Math.sin(this.pAngle);
+        const pFwdZ = Math.cos(this.pAngle);
+        const playerFacingRival = pFwdX * toRivalX + pFwdZ * toRivalZ;
+        const pVx = pFwdX * this.pSpeed;
+        const pVz = pFwdZ * this.pSpeed;
+        const rVx = Math.sin(r.angle) * r.speed;
+        const rVz = Math.cos(r.angle) * r.speed;
+        const playerClosingSpeed = (pVx - rVx) * toRivalX + (pVz - rVz) * toRivalZ;
+        const userCausedCrash =
+          this.pSpeed > 8 && playerFacingRival > 0.35 && playerClosingSpeed > 2.0;
+
+        // Always separate the two cars physically so they don't clip through each other
+        const push = (3.4 - dist) * 0.5;
+        const ux = dx / dist;
+        const uz = dz / dist;
+        this.px += ux * push;
+        this.pz += uz * push;
+
+        if (userCausedCrash) {
+          this.pSpeed *= 0.92;
+          if (this.crashRadioCooldown <= 0 && this.crashPenaltyTimer <= 0) {
+            this.crashRadioCooldown = 2.6;
+            if (this.phase === 'racing') {
+              const maxCrashes = stats.maxCrashes;
+              this.rivalCrashCount += 1;
+              if (this.rivalCrashCount >= maxCrashes) {
+                this.crashPenaltyTimer = 2.0;
+                this.pSpeed = 0;
+                this.drsActive = false;
+                this.handbrakeActive = false;
+                this.triggerRadio(
+                  `Penalty! ${this.rivalCrashCount}/${maxCrashes} crashes — stopped for 2s!`,
+                  'red',
+                  true
+                );
+                this.audio.beep(85, 160, 'sawtooth', 0.09);
+              } else {
+                this.triggerRadio(
+                  `Please be careful! (Crash ${this.rivalCrashCount}/${maxCrashes})`,
+                  'red',
+                  true
+                );
+                this.audio.beep(95, 110, 'triangle', 0.08);
+              }
+            } else {
+              this.triggerRadio('Please be careful!', 'red', true);
+              this.audio.beep(95, 110, 'triangle', 0.08);
+            }
           }
         }
+      }
 
-        r.rig.root.position.set(r.x, 0, r.z);
-        r.rig.root.rotation.y = r.angle;
-        const wheelSpin = r.speed * dt * 2.1;
-        for (const w of r.rig.wheels) {
-          w.rotation.x += wheelSpin;
-        }
-      });
-    }
+      r.rig.root.position.set(r.x, 0, r.z);
+      r.rig.root.rotation.y = r.angle;
+      const wheelSpin = r.speed * dt * 2.1;
+      for (const w of r.rig.wheels) {
+        w.rotation.x += wheelSpin;
+      }
+    });
 
     // Update Player 3D rig
     this.playerRig.root.position.set(this.px, 0, this.pz);
@@ -1606,9 +1912,10 @@ export class F1GameEngine {
     if (this.phase === 'garage' || this.phase === 'pitstop') {
       // Pit-box showcase framing car, crew & custom team fascia sign on EITHER pit side
       const m = this.circuit.meta;
+      const playerBayZ = getPitBayLocalZ(PLAYER_PIT_BAY_INDEX);
       const sway = Math.sin(this.showcaseTime * 0.35) * 2.2;
-      const camWorld = this.startLocalToWorld(m.pitLocalX - m.pitSide * 8.8, 20 + 6.4 + sway);
-      const lookWorld = this.startLocalToWorld(m.pitLocalX + m.pitSide * 1.5, 20 - 0.5);
+      const camWorld = this.startLocalToWorld(m.pitLocalX - m.pitSide * 8.8, playerBayZ + 6.4 + sway);
+      const lookWorld = this.startLocalToWorld(m.pitLocalX + m.pitSide * 1.5, playerBayZ - 0.5);
       _camDesired.set(camWorld.x, 3.3, camWorld.z);
       _lookDesired.set(lookWorld.x, 1.45, lookWorld.z);
       this.camera.position.lerp(_camDesired, 1 - Math.exp(-5 * dt));
@@ -1634,9 +1941,9 @@ export class F1GameEngine {
       return;
     }
 
-    // Smooth third-person chase camera with speed FOV widening
-    const camDist = 11.4 + (this.drsActive ? 0.9 : 0);
-    const camHeight = 4.35;
+    // Smooth third-person chase camera with speed FOV widening (raised slightly in pit lane for clear sightlines)
+    const camDist = this.inPitLane ? 12.2 : 11.4 + (this.drsActive ? 0.9 : 0);
+    const camHeight = this.inPitLane ? 5.4 : 4.35;
     _camDesired.set(this.px - sinA * camDist, camHeight, this.pz - cosA * camDist);
     _lookDesired.set(this.px + sinA * 10.5, 1.35, this.pz + cosA * 10.5);
 
@@ -1686,6 +1993,34 @@ export class F1GameEngine {
     }));
   }
 
+  private concludeRace(winnerName: string, playerWon: boolean): void {
+    if (this.phase === 'finished') return;
+    this.phase = 'finished';
+    this.drsActive = false;
+    this.handbrakeActive = false;
+    this.crashPenaltyTimer = 0;
+    const pos = this.getPlayerPosition();
+    const payout = calculateRacePayout(pos, this.difficulty, this.totalLaps, this.cash);
+    this.cash = payout.newBalance;
+    this.lastPayout = payout;
+    this.persistEconomy();
+    if (playerWon) {
+      this.triggerRadio(
+        `Checkered flag! P${pos} — earned ${formatMoney(payout.totalEarned)}!`,
+        'cyan',
+        false
+      );
+    } else {
+      this.triggerRadio(
+        `Checkered flag! ${winnerName} wins P1. You finished P${pos} — earned ${formatMoney(payout.totalEarned)}!`,
+        'gold',
+        false
+      );
+    }
+    this.audio.playFinishFanfare();
+    this.emitHud(true);
+  }
+
   private getPlayerPosition(): number {
     const found = this.getStandings().find((s) => s.isPlayer);
     return found ? found.position : 1;
@@ -1705,6 +2040,10 @@ export class F1GameEngine {
 
     const standings = this.getStandings();
     const playerStanding = standings.find((s) => s.isPlayer)?.position ?? 1;
+    const qualiStanding =
+      this.phase === 'qualifying'
+        ? this.getQualifyingStandings(false).find((e) => e.isPlayer)?.position ?? 1
+        : this.qualifyingResults.find((e) => e.isPlayer)?.position ?? 1;
     const rivalsInPit = this.rivals.filter((r) => r.inPit).length;
 
     this.onHudUpdate({
@@ -1724,6 +2063,7 @@ export class F1GameEngine {
       drsActive: this.drsActive,
       handbrakeActive: this.handbrakeActive,
       inPit: this.inPit,
+      inPitLane: this.inPitLane,
       pitTimer: Math.max(0, this.pitTimer),
       pitHint: this.pitHint,
       pitCrewActive: this.pitCrewActive,
@@ -1749,22 +2089,25 @@ export class F1GameEngine {
       qualifyingBestMs: this.qualifyingBestMs,
       qualifyingTargetMs: this.qualifyingTargetMs,
       qualifyingResults: this.qualifyingResults,
+      qualiPosition: qualiStanding,
+      rivalCrashCount: this.rivalCrashCount,
+      maxCrashes: stats.maxCrashes,
+      crashPenaltyTimer: Math.max(0, this.crashPenaltyTimer),
       pitStopMenuOpen: this.pitStopMenuOpen,
       rivalsInPit,
       lastPayout: this.lastPayout,
       results: standings,
       minimapCars: [
         { id: 'player', x: this.px, z: this.pz, angle: this.pAngle, color: this.team.primaryColor, isPlayer: true },
-        ...(this.phase === 'qualifying'
-          ? []
-          : this.rivals.map((r) => ({
-              id: r.id,
-              x: r.x,
-              z: r.z,
-              angle: r.angle,
-              color: r.color,
-              isPlayer: false,
-            }))),
+        ...this.rivals.map((r) => ({
+          id: r.id,
+          x: r.x,
+          z: r.z,
+          angle: r.angle,
+          color: r.color,
+          isPlayer: false,
+          inPit: r.inPit,
+        })),
       ],
     });
   }
@@ -1839,7 +2182,11 @@ export class F1GameEngine {
     this.audio.dispose();
     this.playerRig.dispose();
     this.pitCrew.dispose();
-    this.rivals.forEach((r) => r.rig.dispose());
+    this.rivals.forEach((r) => {
+      r.rig.dispose();
+      r.pitCrew.dispose();
+      r.pitTag.dispose();
+    });
     this.circuit.dispose();
     this.circuitEnv.dispose();
     this.shadowTex.dispose();

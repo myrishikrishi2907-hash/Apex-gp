@@ -110,15 +110,27 @@ export function Minimap({ outline, meta, cars }: MinimapProps) {
         {cars
           .filter((c) => !c.isPlayer)
           .map((c) => (
-            <circle
-              key={c.id}
-              cx={mapX(c.x)}
-              cy={mapY(c.z)}
-              r={4}
-              fill={c.color}
-              stroke="#0f172a"
-              strokeWidth={1.2}
-            />
+            <g key={c.id}>
+              {c.inPit && (
+                <circle
+                  cx={mapX(c.x)}
+                  cy={mapY(c.z)}
+                  r={7.2}
+                  fill="none"
+                  stroke="#facc15"
+                  strokeWidth={1.6}
+                  strokeDasharray="2.5 2"
+                />
+              )}
+              <circle
+                cx={mapX(c.x)}
+                cy={mapY(c.z)}
+                r={4}
+                fill={c.color}
+                stroke={c.inPit ? '#facc15' : '#0f172a'}
+                strokeWidth={c.inPit ? 1.8 : 1.2}
+              />
+            </g>
           ))}
         {/* Player dot */}
         {cars

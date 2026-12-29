@@ -103,6 +103,7 @@ export interface MinimapCar {
   angle: number;
   color: string;
   isPlayer: boolean;
+  inPit?: boolean;
 }
 
 export interface RaceResultEntry {
@@ -238,6 +239,18 @@ export const ENGINE_CATALOG: EngineSpec[] = [
     wave: 'sawtooth',
   },
   {
+    id: 'eng-7',
+    name: 'Inline-4 Turbo',
+    note: 'Crisp wastegate punch',
+    price: 7500,
+    speedBonus: 2,
+    accelMult: 1.06,
+    drsBonusAdd: 1,
+    pitchMult: 1.0,
+    filterBoost: 95,
+    wave: 'triangle',
+  },
+  {
     id: 'eng-2',
     name: 'Turbo V6 Sport',
     note: 'Punchy boost spool',
@@ -247,6 +260,18 @@ export const ENGINE_CATALOG: EngineSpec[] = [
     drsBonusAdd: 1,
     pitchMult: 1.06,
     filterBoost: 180,
+    wave: 'sawtooth',
+  },
+  {
+    id: 'eng-8',
+    name: 'Flat-6 Boxer',
+    note: 'Metallic corner howl',
+    price: 26000,
+    speedBonus: 6,
+    accelMult: 1.17,
+    drsBonusAdd: 2,
+    pitchMult: 1.12,
+    filterBoost: 270,
     wave: 'sawtooth',
   },
   {
@@ -262,6 +287,18 @@ export const ENGINE_CATALOG: EngineSpec[] = [
     wave: 'sawtooth',
   },
   {
+    id: 'eng-9',
+    name: 'Twin-Rotor GP',
+    note: 'High-spin rotary buzz',
+    price: 60000,
+    speedBonus: 10,
+    accelMult: 1.27,
+    drsBonusAdd: 3,
+    pitchMult: 1.26,
+    filterBoost: 470,
+    wave: 'triangle',
+  },
+  {
     id: 'eng-4',
     name: 'Screamer V8',
     note: 'High-rev GP bark',
@@ -271,6 +308,18 @@ export const ENGINE_CATALOG: EngineSpec[] = [
     drsBonusAdd: 4,
     pitchMult: 1.34,
     filterBoost: 560,
+    wave: 'sawtooth',
+  },
+  {
+    id: 'eng-10',
+    name: 'Twin-Turbo V8 Evo',
+    note: 'Deep track thunder',
+    price: 115000,
+    speedBonus: 15,
+    accelMult: 1.38,
+    drsBonusAdd: 5,
+    pitchMult: 1.42,
+    filterBoost: 670,
     wave: 'sawtooth',
   },
   {
@@ -286,6 +335,18 @@ export const ENGINE_CATALOG: EngineSpec[] = [
     wave: 'sawtooth',
   },
   {
+    id: 'eng-11',
+    name: 'V10 Hybrid Works',
+    note: 'Screaming hybrid thrust',
+    price: 195000,
+    speedBonus: 20,
+    accelMult: 1.5,
+    drsBonusAdd: 7,
+    pitchMult: 1.6,
+    filterBoost: 910,
+    wave: 'sawtooth',
+  },
+  {
     id: 'eng-6',
     name: 'Quantum V12X',
     note: 'Ferocious hypercar roar',
@@ -295,6 +356,66 @@ export const ENGINE_CATALOG: EngineSpec[] = [
     drsBonusAdd: 9,
     pitchMult: 1.68,
     filterBoost: 1050,
+    wave: 'square',
+  },
+  {
+    id: 'eng-12',
+    name: 'Quad-Turbo V12',
+    note: 'Relentless top-end pull',
+    price: 330000,
+    speedBonus: 26,
+    accelMult: 1.65,
+    drsBonusAdd: 10,
+    pitchMult: 1.76,
+    filterBoost: 1180,
+    wave: 'square',
+  },
+  {
+    id: 'eng-13',
+    name: 'Cryo W16 Proto',
+    note: 'Massive turbine surge',
+    price: 410000,
+    speedBonus: 29,
+    accelMult: 1.72,
+    drsBonusAdd: 11,
+    pitchMult: 1.84,
+    filterBoost: 1320,
+    wave: 'sawtooth',
+  },
+  {
+    id: 'eng-14',
+    name: 'Ion Flux Hybrid',
+    note: 'Razor-sharp electric whine',
+    price: 495000,
+    speedBonus: 32,
+    accelMult: 1.8,
+    drsBonusAdd: 13,
+    pitchMult: 1.94,
+    filterBoost: 1460,
+    wave: 'triangle',
+  },
+  {
+    id: 'eng-15',
+    name: 'Apex V16 Titanium',
+    note: 'Shrill championship siren',
+    price: 585000,
+    speedBonus: 35,
+    accelMult: 1.88,
+    drsBonusAdd: 14,
+    pitchMult: 2.04,
+    filterBoost: 1620,
+    wave: 'square',
+  },
+  {
+    id: 'eng-16',
+    name: 'Sovereign Omega X',
+    note: 'Ultimate prototype power unit',
+    price: 690000,
+    speedBonus: 39,
+    accelMult: 1.96,
+    drsBonusAdd: 16,
+    pitchMult: 2.15,
+    filterBoost: 1800,
     wave: 'square',
   },
 ];
@@ -365,7 +486,7 @@ export const TYRE_CATALOG: TyreSpec[] = [
   },
 ];
 
-export type AccessorySlot = 'aero' | 'brakes' | 'ers';
+export type AccessorySlot = 'aero' | 'brakes' | 'ers' | 'crash';
 
 export interface AccessorySpec {
   id: string;
@@ -377,6 +498,7 @@ export interface AccessorySpec {
   brakeBonus: number;
   pitDurationMult: number;
   accelMult: number;
+  crashAllowance?: number;
   summary: string;
 }
 
@@ -489,12 +611,91 @@ export const ACCESSORY_CATALOG: AccessorySpec[] = [
     accelMult: 1.26,
     summary: '+26% electric boost surge',
   },
+  {
+    id: 'crash-2',
+    slot: 'crash',
+    name: '2 Crash Guard',
+    price: 0,
+    handlingBonus: 0,
+    drsBonusAdd: 0,
+    brakeBonus: 0,
+    pitDurationMult: 1.0,
+    accelMult: 1.0,
+    crashAllowance: 2,
+    summary: 'Stops 2s after 2 rival crashes',
+  },
+  {
+    id: 'crash-3',
+    slot: 'crash',
+    name: '3 Crash Package',
+    price: 10000,
+    handlingBonus: 0,
+    drsBonusAdd: 0,
+    brakeBonus: 0,
+    pitDurationMult: 1.0,
+    accelMult: 1.0,
+    crashAllowance: 3,
+    summary: 'Stops 2s after 3 rival crashes',
+  },
+  {
+    id: 'crash-4',
+    slot: 'crash',
+    name: '4 Crash Package',
+    price: 22000,
+    handlingBonus: 0,
+    drsBonusAdd: 0,
+    brakeBonus: 0,
+    pitDurationMult: 1.0,
+    accelMult: 1.0,
+    crashAllowance: 4,
+    summary: 'Stops 2s after 4 rival crashes',
+  },
+  {
+    id: 'crash-6',
+    slot: 'crash',
+    name: '6 Crash Package',
+    price: 45000,
+    handlingBonus: 0,
+    drsBonusAdd: 0,
+    brakeBonus: 0,
+    pitDurationMult: 1.0,
+    accelMult: 1.0,
+    crashAllowance: 6,
+    summary: 'Stops 2s after 6 rival crashes',
+  },
+  {
+    id: 'crash-8',
+    slot: 'crash',
+    name: '8 Crash Package',
+    price: 80000,
+    handlingBonus: 0,
+    drsBonusAdd: 0,
+    brakeBonus: 0,
+    pitDurationMult: 1.0,
+    accelMult: 1.0,
+    crashAllowance: 8,
+    summary: 'Stops 2s after 8 rival crashes',
+  },
+  {
+    id: 'crash-10',
+    slot: 'crash',
+    name: '10 Crash Package',
+    price: 125000,
+    handlingBonus: 0,
+    drsBonusAdd: 0,
+    brakeBonus: 0,
+    pitDurationMult: 1.0,
+    accelMult: 1.0,
+    crashAllowance: 10,
+    summary: 'Stops 2s after 10 rival crashes',
+  },
 ];
 
 export const DEFAULT_EQUIPPED_ACCESSORIES: Record<AccessorySlot, string> = {
   aero: 'aero-1',
   brakes: 'brakes-1',
   ers: 'ers-1',
+  crash: 'crash-2',
 };
 
 export const QUALIFYING_DURATION_MS = 60000;
@@ -520,6 +721,7 @@ export interface CombinedCarStats {
   brakeRate: number;
   offTrackGrip: number;
   pitDurationMult: number;
+  maxCrashes: number;
 }
 
 export function getCarById(id: string): CarSpec {
@@ -550,12 +752,14 @@ export function getCombinedCarStats(
   const aero = getAccessoryById(accessories.aero);
   const brakes = getAccessoryById(accessories.brakes);
   const ers = getAccessoryById(accessories.ers);
+  const crash = getAccessoryById(accessories.crash);
 
   const handlingBonus = aero?.handlingBonus ?? 0;
   const drsAcc = aero?.drsBonusAdd ?? 0;
   const brakeBonus = brakes?.brakeBonus ?? 0;
   const pitDurationMult = brakes?.pitDurationMult ?? 1.0;
   const ersAccel = ers?.accelMult ?? 1.0;
+  const maxCrashes = crash?.crashAllowance ?? 2;
 
   return {
     car,
@@ -569,6 +773,7 @@ export function getCombinedCarStats(
     brakeRate: car.brakeRate + brakeBonus,
     offTrackGrip: tyre.offTrackGrip,
     pitDurationMult,
+    maxCrashes,
   };
 }
 
@@ -629,6 +834,7 @@ export interface HudSnapshot {
   drsActive: boolean;
   handbrakeActive: boolean;
   inPit: boolean;
+  inPitLane: boolean;
   pitTimer: number;
   pitHint: boolean;
   pitCrewActive: boolean;
@@ -656,6 +862,10 @@ export interface HudSnapshot {
   qualifyingBestMs: number | null;
   qualifyingTargetMs: number;
   qualifyingResults: QualifyingEntry[];
+  qualiPosition: number;
+  rivalCrashCount: number;
+  maxCrashes: number;
+  crashPenaltyTimer: number;
   pitStopMenuOpen: boolean;
   rivalsInPit: number;
   lastPayout: RacePayoutBreakdown | null;
@@ -666,17 +876,18 @@ export interface TrackWaypoint {
   z: number;
 }
 
-// Preserves the exact waypoint layout from the original script
+// Extended GP circuit sized to house the full 11-bay pit lane along the start straight
 export const TRACK_WAYPOINTS: TrackWaypoint[] = [
   { x: 0, z: 0 },
-  { x: 0, z: 140 },
-  { x: 60, z: 220 },
-  { x: 180, z: 220 },
-  { x: 240, z: 140 },
-  { x: 240, z: -60 },
-  { x: 180, z: -140 },
-  { x: 60, z: -140 },
-  { x: 0, z: -60 },
+  { x: 0, z: 185 },
+  { x: 0, z: 265 },
+  { x: 85, z: 365 },
+  { x: 245, z: 365 },
+  { x: 335, z: 265 },
+  { x: 335, z: -85 },
+  { x: 245, z: -185 },
+  { x: 85, z: -185 },
+  { x: 0, z: -85 },
 ];
 
 export const CUSTOM_TRACK_PRESETS: { id: string; label: string; points: TrackWaypoint[] }[] = [
@@ -685,15 +896,15 @@ export const CUSTOM_TRACK_PRESETS: { id: string; label: string; points: TrackWay
     label: 'Hairpin GP',
     points: [
       { x: 0, z: 0 },
-      { x: 0, z: 150 },
-      { x: 75, z: 230 },
-      { x: 195, z: 210 },
-      { x: 225, z: 110 },
-      { x: 135, z: 65 },
-      { x: 235, z: -30 },
-      { x: 190, z: -135 },
-      { x: 65, z: -130 },
-      { x: 0, z: -60 },
+      { x: 0, z: 210 },
+      { x: 90, z: 315 },
+      { x: 255, z: 290 },
+      { x: 295, z: 150 },
+      { x: 185, z: 90 },
+      { x: 310, z: -40 },
+      { x: 255, z: -175 },
+      { x: 90, z: -170 },
+      { x: 0, z: -80 },
     ],
   },
   {
@@ -701,12 +912,12 @@ export const CUSTOM_TRACK_PRESETS: { id: string; label: string; points: TrackWay
     label: 'Speed Oval',
     points: [
       { x: 0, z: 0 },
-      { x: 0, z: 165 },
-      { x: 85, z: 245 },
-      { x: 195, z: 165 },
-      { x: 195, z: -35 },
-      { x: 85, z: -115 },
-      { x: 0, z: -40 },
+      { x: 0, z: 225 },
+      { x: 115, z: 335 },
+      { x: 265, z: 225 },
+      { x: 265, z: -45 },
+      { x: 115, z: -155 },
+      { x: 0, z: -55 },
     ],
   },
   {
@@ -714,13 +925,13 @@ export const CUSTOM_TRACK_PRESETS: { id: string; label: string; points: TrackWay
     label: 'Fast Sweep',
     points: [
       { x: 0, z: 0 },
-      { x: 0, z: 160 },
-      { x: 95, z: 250 },
-      { x: 235, z: 235 },
-      { x: 280, z: 100 },
-      { x: 230, z: -100 },
-      { x: 95, z: -155 },
-      { x: 0, z: -75 },
+      { x: 0, z: 220 },
+      { x: 120, z: 345 },
+      { x: 315, z: 320 },
+      { x: 375, z: 135 },
+      { x: 310, z: -135 },
+      { x: 125, z: -205 },
+      { x: 0, z: -100 },
     ],
   },
   {
@@ -728,15 +939,15 @@ export const CUSTOM_TRACK_PRESETS: { id: string; label: string; points: TrackWay
     label: 'Chicane Ring',
     points: [
       { x: 0, z: 0 },
-      { x: 0, z: 145 },
-      { x: 80, z: 215 },
-      { x: 135, z: 160 },
-      { x: 215, z: 215 },
-      { x: 265, z: 110 },
-      { x: 250, z: -65 },
-      { x: 170, z: -135 },
-      { x: 90, z: -75 },
-      { x: 0, z: -90 },
+      { x: 0, z: 215 },
+      { x: 105, z: 300 },
+      { x: 185, z: 220 },
+      { x: 290, z: 295 },
+      { x: 355, z: 145 },
+      { x: 335, z: -85 },
+      { x: 225, z: -185 },
+      { x: 115, z: -100 },
+      { x: 0, z: -115 },
     ],
   },
 ];
@@ -745,6 +956,14 @@ export const DEFAULT_CUSTOM_WAYPOINTS: TrackWaypoint[] = CUSTOM_TRACK_PRESETS[0]
 
 export const MIN_CUSTOM_WAYPOINTS = 4;
 export const MAX_CUSTOM_WAYPOINTS = 24;
+
+export interface PitBayMeta {
+  index: number; // 0 = player, 1..10 = rivals
+  x: number;
+  z: number;
+  angle: number;
+  localZ: number;
+}
 
 export interface TrackMeta {
   isCustom: boolean;
@@ -760,6 +979,9 @@ export interface TrackMeta {
   pitBoxT: number;
   pitSide: -1 | 1;
   pitLocalX: number;
+  pitLaneStartZ: number;
+  pitLaneEndZ: number;
+  pitBays: PitBayMeta[];
   drsStartT: number;
   drsEndT: number;
   drsLineX: number;
@@ -769,14 +991,23 @@ export interface TrackMeta {
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
 }
 
-export const ROAD_HALF_WIDTH = 11.0;
-export const KERB_HALF_WIDTH = 12.6;
+export const ROAD_HALF_WIDTH = 14.5;
+export const KERB_HALF_WIDTH = 16.2;
 export const TOTAL_LAPS = DEFAULT_LAPS;
 
-export const PIT_BOX_POS = { x: -18.0, z: 20.0 };
-export const PIT_TRIGGER_RADIUS = 7.5;
-export const PIT_MAX_ENTRY_SPEED = 20.0;
+export const PIT_BAY_SPACING = 12.0;
+export const PIT_FIRST_BAY_Z = 20.0;
+export const PLAYER_PIT_BAY_INDEX = 10; // Final bay at the end of the pit lane
+export const PIT_LANE_START_Z = -18.0;
+export const PIT_LANE_END_Z = 178.0;
+export const PIT_BOX_POS = { x: -22.8, z: PIT_FIRST_BAY_Z + PLAYER_PIT_BAY_INDEX * PIT_BAY_SPACING };
+export const PIT_TRIGGER_RADIUS = 9.0;
+export const PIT_MAX_ENTRY_SPEED = 22.0;
 export const PIT_DURATION = 2.4;
+
+export function getPitBayLocalZ(bayIndex: number): number {
+  return PIT_FIRST_BAY_Z + bayIndex * PIT_BAY_SPACING;
+}
 
 export const DRS_ZONE = {
   minX: 210.0,
@@ -807,3 +1038,6 @@ export const PLAYER_CONFIG = {
   drsBonus: 16.0,
   speedToKmh: 4.55,
 };
+
+export const PIT_SPEED_LIMIT_KMH = 60;
+export const PIT_LANE_SPEED_LIMIT = PIT_SPEED_LIMIT_KMH / PLAYER_CONFIG.speedToKmh;

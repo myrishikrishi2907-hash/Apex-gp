@@ -25,6 +25,7 @@ const ACCESSORY_SECTIONS: { slot: AccessorySlot; title: string }[] = [
   { slot: 'aero', title: 'Aero Wings' },
   { slot: 'brakes', title: 'Brakes & Pit Kit' },
   { slot: 'ers', title: 'Turbo ERS Battery' },
+  { slot: 'crash', title: 'Crash Packages' },
 ];
 
 interface GaragePanelProps {

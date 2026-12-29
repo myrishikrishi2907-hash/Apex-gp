@@ -1227,6 +1227,26 @@ export interface PitBayMeta {
   localZ: number;
 }
 
+export interface ObbObstacle {
+  kind: 'obb';
+  label: string;
+  cx: number;
+  cz: number;
+  halfW: number;
+  halfD: number;
+  angle: number;
+}
+
+export interface CircleObstacle {
+  kind: 'circle';
+  label: string;
+  x: number;
+  z: number;
+  radius: number;
+}
+
+export type WorldObstacle = ObbObstacle | CircleObstacle;
+
 export interface TrackMeta {
   isCustom: boolean;
   startX: number;
@@ -1251,6 +1271,7 @@ export interface TrackMeta {
   drsLineAngle: number;
   lengthMeters: number;
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
+  obstacles: WorldObstacle[];
 }
 
 export const ROAD_HALF_WIDTH = 14.5;

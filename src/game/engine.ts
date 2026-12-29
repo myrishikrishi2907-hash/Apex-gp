@@ -1211,6 +1211,67 @@ export class F1GameEngine {
     };
   }
 
+  private resolveObstacles(
+    x: number,
+    z: number,
+    carRadius: number
+  ): { x: number; z: number; hit: boolean; hitLabel: string } {
+    const obstacles = this.circuit.meta.obstacles;
+    let cx = x;
+    let cz = z;
+    let hit = false;
+    let hitLabel = '';
+
+    for (let i = 0; i < obstacles.length; i++) {
+      const o = obstacles[i];
+      if (o.kind === 'circle') {
+        const dx = cx - o.x;
+        const dz = cz - o.z;
+        const minDist = o.radius + carRadius;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < minDist * minDist) {
+          const d = Math.sqrt(d2);
+          if (d < 0.0001) {
+            cx = o.x + minDist;
+            cz = o.z;
+          } else {
+            const scale = minDist / d;
+            cx = o.x + dx * scale;
+            cz = o.z + dz * scale;
+          }
+          hit = true;
+          hitLabel = o.label;
+        }
+      } else {
+        const cosA = Math.cos(o.angle);
+        const sinA = Math.sin(o.angle);
+        const dx = cx - o.cx;
+        const dz = cz - o.cz;
+        const lx = dx * cosA - dz * sinA;
+        const lz = dx * sinA + dz * cosA;
+        const ex = o.halfW + carRadius;
+        const ez = o.halfD + carRadius;
+        if (Math.abs(lx) < ex && Math.abs(lz) < ez) {
+          const penX = ex - Math.abs(lx);
+          const penZ = ez - Math.abs(lz);
+          let nlx = lx;
+          let nlz = lz;
+          if (penX < penZ) {
+            nlx = lx >= 0 ? ex : -ex;
+          } else {
+            nlz = lz >= 0 ? ez : -ez;
+          }
+          cx = o.cx + nlx * cosA + nlz * sinA;
+          cz = o.cz - nlx * sinA + nlz * cosA;
+          hit = true;
+          hitLabel = o.label;
+        }
+      }
+    }
+
+    return { x: cx, z: cz, hit, hitLabel };
+  }
+
   private persistSettings(): void {
     try {
       window.localStorage.setItem(
@@ -1647,6 +1708,22 @@ export class F1GameEngine {
         }
       }
 
+      // Solid collision against pit wall, pit lane building, stadium, gantries, bollards & trees
+      const obsRes = this.resolveObstacles(this.px, this.pz, 1.45);
+      if (obsRes.hit) {
+        this.px = obsRes.x;
+        this.pz = obsRes.z;
+        const impactSpeed = Math.abs(this.pSpeed);
+        if (impactSpeed > 6 && this.crashRadioCooldown <= 0) {
+          this.audio.playWallThud(Math.min(1, impactSpeed / 35));
+          this.crashRadioCooldown = 2.8;
+          this.triggerRadio('Please be careful!', 'red', true);
+        } else if (impactSpeed > 3.5) {
+          this.audio.playWallThud(Math.min(0.45, impactSpeed / 35));
+        }
+        this.pSpeed *= 0.58;
+      }
+
       // Safety world boundary far outside track bounds
       const rawPx = this.px;
       const rawPz = this.pz;
@@ -1875,6 +1952,14 @@ export class F1GameEngine {
         }
 
         // Keep minimap/spline progress accurate while moving through pit lane
+        if (r.pitStage !== 'service') {
+          const rPitRes = this.resolveObstacles(r.x, r.z, 1.4);
+          if (rPitRes.hit) {
+            r.x = rPitRes.x;
+            r.z = rPitRes.z;
+            r.speed *= 0.72;
+          }
+        }
         r.t = Math.min(0.25, Math.max(0, r.pitLocalZ / curveLen));
         r.rig.root.position.set(r.x, 0, r.z);
         r.rig.root.rotation.y = r.angle;
@@ -2035,6 +2120,13 @@ export class F1GameEngine {
         }
       }
 
+      const rObsRes = this.resolveObstacles(r.x, r.z, 1.4);
+      if (rObsRes.hit) {
+        r.x = rObsRes.x;
+        r.z = rObsRes.z;
+        r.speed *= 0.72;
+      }
+
       r.rig.root.position.set(r.x, 0, r.z);
       r.rig.root.rotation.y = r.angle;
       const wheelSpin = r.speed * dt * 2.1;
@@ -2042,6 +2134,15 @@ export class F1GameEngine {
         w.rotation.x += wheelSpin;
       }
     });
+
+    // Final obstacle clamp for player so rival contact can never shove the car through a wall or tree
+    if (isActiveDrive && !this.inPit) {
+      const pFinalRes = this.resolveObstacles(this.px, this.pz, 1.45);
+      if (pFinalRes.hit) {
+        this.px = pFinalRes.x;
+        this.pz = pFinalRes.z;
+      }
+    }
 
     // Update Player 3D rig
     this.playerRig.root.position.set(this.px, 0, this.pz);

@@ -15,6 +15,7 @@ import {
   type TrackMeta,
   type TrackWaypoint,
   type WeatherId,
+  type WorldObstacle,
 } from './types';
 import {
   createAsphaltTexture,
@@ -834,6 +835,7 @@ export function buildCircuitScene(
     disposables.push(item);
     return item;
   };
+  const obstacles: WorldObstacle[] = [];
 
   // Smooth closed CatmullRom spline through waypoints
   const activePoints = waypoints.length >= 4 ? waypoints : TRACK_WAYPOINTS;
@@ -947,6 +949,8 @@ export function buildCircuitScene(
     pillar.position.set(sx, 4.3, 0);
     pillar.castShadow = true;
     gantryGroup.add(pillar);
+    const wp = localToWorldXZ(sx, 12.2);
+    obstacles.push({ kind: 'circle', label: 'Start gantry pillar', x: wp.x, z: wp.z, radius: 0.9 });
   }
   const bridge = new THREE.Mesh(track(new THREE.BoxGeometry(36.0, 1.5, 1.5)), steelMat);
   bridge.position.set(0, 8.2, 0);
@@ -1109,6 +1113,8 @@ export function buildCircuitScene(
   const pitSignPost = new THREE.Mesh(track(new THREE.BoxGeometry(0.45, 5.2, 0.45)), steelMat);
   pitSignPost.position.set(pitSign * 29.0, 2.6, playerBayZ);
   startFrame.add(pitSignPost);
+  const pitSignWp = localToWorldXZ(pitSign * 29.0, playerBayZ);
+  obstacles.push({ kind: 'circle', label: 'Pit bay post', x: pitSignWp.x, z: pitSignWp.z, radius: 0.55 });
   const pitBeacon = new THREE.Mesh(track(new THREE.BoxGeometry(1.6, 0.7, 3.2)), pitBeaconMat);
   pitBeacon.position.set(pitSign * 29.0, 5.2, playerBayZ);
   startFrame.add(pitBeacon);
@@ -1120,6 +1126,16 @@ export function buildCircuitScene(
   pitWall.castShadow = true;
   pitWall.receiveShadow = true;
   startFrame.add(pitWall);
+  const pitWallWp = localToWorldXZ(pitSign * 16.9, pitCenterZ);
+  obstacles.push({
+    kind: 'obb',
+    label: 'Pit wall',
+    cx: pitWallWp.x,
+    cz: pitWallWp.z,
+    halfW: 0.4,
+    halfD: 76.0,
+    angle: startAngle,
+  });
 
   const garageMat = track(new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.72, metalness: 0.25 }));
   const roofMat = track(new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.55, metalness: 0.35 }));
@@ -1129,6 +1145,16 @@ export function buildCircuitScene(
   garageBody.castShadow = true;
   garageBody.receiveShadow = true;
   startFrame.add(garageBody);
+  const garageWp = localToWorldXZ(pitSign * 35.8, pitCenterZ);
+  obstacles.push({
+    kind: 'obb',
+    label: 'Pit lane building',
+    cx: garageWp.x,
+    cz: garageWp.z,
+    halfW: 6.0,
+    halfD: 74.0,
+    angle: startAngle,
+  });
   const garageRoof = new THREE.Mesh(track(new THREE.BoxGeometry(14.5, 0.65, 152)), roofMat);
   garageRoof.position.set(pitSign * 34.8, 6.5, pitCenterZ);
   garageRoof.castShadow = true;
@@ -1251,6 +1277,16 @@ export function buildCircuitScene(
     standBase.position.set(standSign * 31, 1.1, standZ);
     standBase.castShadow = true;
     startFrame.add(standBase);
+    const standWp = localToWorldXZ(standSign * 31, standZ);
+    obstacles.push({
+      kind: 'obb',
+      label: 'Stadium grandstand',
+      cx: standWp.x,
+      cz: standWp.z,
+      halfW: 7.0,
+      halfD: standLen / 2,
+      angle: startAngle,
+    });
     const tierColors = [initPrimary, '#f8fafc', '#1e293b', initPrimary];
     for (let i = 0; i < 4; i++) {
       const tier = new THREE.Mesh(
@@ -1342,6 +1378,10 @@ export function buildCircuitScene(
     const foot = new THREE.Mesh(footGeo, concreteMat);
     foot.position.set(sx, 0.225, 0);
     drsGantry.add(foot);
+
+    const dpx = drsLineX + sx * Math.cos(drsLineAngle);
+    const dpz = drsLineZ - sx * Math.sin(drsLineAngle);
+    obstacles.push({ kind: 'circle', label: 'DRS gantry pillar', x: dpx, z: dpz, radius: 1.05 });
   }
 
   // Full-width horizontal crossbar connecting both pillars
@@ -1453,6 +1493,7 @@ export function buildCircuitScene(
     dummy.updateMatrix();
     canopies.setMatrixAt(placed, dummy.matrix);
     canopies.setColorAt(placed, treePalette[Math.floor(rand() * treePalette.length)]);
+    obstacles.push({ kind: 'circle', label: 'Tree', x, z, radius: 1.05 * s });
     placed++;
   }
   trunks.count = placed;
@@ -1485,6 +1526,7 @@ export function buildCircuitScene(
     } else {
       dummy.position.set(px, 0.47, pz);
       dummy.scale.set(1, 1, 1);
+      obstacles.push({ kind: 'circle', label: 'Bollard', x: px, z: pz, radius: 0.42 });
     }
     dummy.updateMatrix();
     bollards.setMatrixAt(i, dummy.matrix);
@@ -1517,6 +1559,7 @@ export function buildCircuitScene(
     drsLineAngle,
     lengthMeters,
     bounds: { minX, maxX, minZ, maxZ },
+    obstacles,
   };
 
   return {

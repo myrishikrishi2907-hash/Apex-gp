@@ -147,6 +147,7 @@ const INITIAL_HUD: HudSnapshot = {
   pitFeeCountdown: 0,
   pitFeeAmount: 0,
   pitFeePaid: false,
+  retirePromptOpen: false,
 };
 
 const RADIO_BORDER: Record<HudSnapshot['radioAccent'], string> = {
@@ -906,6 +907,40 @@ export default function App() {
                   </button>
                 );
               })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 40-Second Inactivity Retire Prompt Modal */}
+      {!webglError && hud.retirePromptOpen && (hud.phase === 'racing' || hud.phase === 'qualifying') && (
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/55 p-4">
+          <div className="w-full max-w-sm bg-[#0e1118]/96 border border-red-500/55 rounded-2xl p-6 shadow-2xl text-center">
+            <div className="font-mono-num text-xs font-semibold uppercase tracking-wider text-red-400 mb-1.5">
+              Race Stopped · 40s No Movement
+            </div>
+            <h2 className="font-display text-2xl font-extrabold text-white mb-2">
+              Do you want to retire?
+            </h2>
+            <p className="text-xs text-slate-300 leading-relaxed mb-5">
+              Retiring restarts the game with no money taken or given. Choose{' '}
+              <span className="text-white font-semibold">No</span> to continue driving.
+            </p>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => engineRef.current?.confirmRetire(true)}
+                className="px-4 py-2.5 text-sm font-semibold text-white bg-[#e10600] hover:bg-[#c20500] rounded-lg transition-colors cursor-pointer"
+              >
+                Yes, Retire
+              </button>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.confirmRetire(false)}
+                className="px-4 py-2.5 text-sm font-semibold text-slate-950 bg-emerald-400 hover:bg-emerald-300 rounded-lg transition-colors cursor-pointer"
+              >
+                No, Continue
+              </button>
             </div>
           </div>
         </div>

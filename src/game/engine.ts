@@ -238,6 +238,11 @@ export class F1GameEngine {
   private pitFeeTimer = 0;
   private pitFeeAmount = 0;
   private pitFeePaid = false;
+  private idleTimer = 0;
+  private idleAnchorX = 0;
+  private idleAnchorZ = 0;
+  private retirePromptOpen = false;
+  private retirePausedAtMs = 0;
   private pitCrewActive = false;
   private sectorPassed = false;
   private warnedTyres = false;
@@ -584,6 +589,10 @@ export class F1GameEngine {
     }
     this.keys.add(k);
 
+    if (this.retirePromptOpen) {
+      return;
+    }
+
     if (k === 'e' && !e.repeat) {
       this.toggleDrs();
     } else if (k === 'c' && !e.repeat) {
@@ -622,6 +631,10 @@ export class F1GameEngine {
     this.resetPositions();
     this.lastPayout = null;
     this.pitStopMenuOpen = false;
+    this.retirePromptOpen = false;
+    this.idleTimer = 0;
+    this.idleAnchorX = this.px;
+    this.idleAnchorZ = this.pz;
     this.qualifyingTimeLeftMs = QUALIFYING_DURATION_MS;
     this.qualifyingElapsedMs = 0;
     this.qualifyingBestMs = null;
@@ -824,6 +837,40 @@ export class F1GameEngine {
     this.phase = 'racing';
     this.triggerRadio(`Box, box! Fitting ${tyre.shortLabel} tyres... (Stop #${this.playerPitStops})`, 'gold', true);
     this.audio.playPitGun();
+    this.emitHud(true);
+  }
+
+  public confirmRetire(retire: boolean): void {
+    this.audio.unlock();
+    if (!this.retirePromptOpen) return;
+    this.retirePromptOpen = false;
+    this.keys.clear();
+
+    if (retire) {
+      // Do not take or give any money; restart the game cleanly to the Ready screen
+      this.pitFeePending = false;
+      this.pitFeeStops = 0;
+      this.pitFeeAmount = 0;
+      this.pitFeePaid = false;
+      this.pitFeeTimer = 0;
+      this.lastPayout = null;
+      this.pitStopMenuOpen = false;
+      this.resetPositions();
+      this.phase = 'ready';
+      this.triggerRadio('Retired from the race. No money taken or given — game restarted.', 'gold', false);
+      this.emitHud(true);
+      return;
+    }
+
+    // Continue the game and reset the 40s inactivity timer so it asks again if user stays stationary
+    if (this.retirePausedAtMs > 0) {
+      this.lapStartMs += performance.now() - this.retirePausedAtMs;
+      this.retirePausedAtMs = 0;
+    }
+    this.idleTimer = 0;
+    this.idleAnchorX = this.px;
+    this.idleAnchorZ = this.pz;
+    this.triggerRadio('Continuing race — move your car!', 'cyan', true);
     this.emitHud(true);
   }
 
@@ -1364,6 +1411,11 @@ export class F1GameEngine {
     this.nextFinishOrder = 1;
     this.playerFinishOrder = 99;
     this.playerPitStops = 0;
+    this.idleTimer = 0;
+    this.idleAnchorX = this.px;
+    this.idleAnchorZ = this.pz;
+    this.retirePromptOpen = false;
+    this.retirePausedAtMs = 0;
     if (!this.pitFeePending) {
       this.pitFeeStops = 0;
       this.pitFeeAmount = 0;
@@ -1490,6 +1542,14 @@ export class F1GameEngine {
       this.pitCrewActive = true;
       this.circuit.pitBeaconMat.emissiveIntensity = 1.9;
       this.pitCrew.update(dt, 'ready', this.showcaseTime);
+      this.audio.updateEngine(0, false, false, true, false, stats.engine.pitchMult, stats.engine.filterBoost, stats.engine.wave);
+      this.audio.updateSkid(false, 0);
+      return;
+    }
+
+    if (this.retirePromptOpen) {
+      // Race stopped while asking if the stationary player wants to retire
+      this.showcaseTime += dt;
       this.audio.updateEngine(0, false, false, true, false, stats.engine.pitchMult, stats.engine.filterBoost, stats.engine.wave);
       this.audio.updateSkid(false, 0);
       return;
@@ -1759,6 +1819,35 @@ export class F1GameEngine {
           this.triggerRadio('Please be careful!', 'red', true);
           this.audio.beep(95, 110, 'triangle', 0.08);
         }
+      }
+
+      // Check 40s inactivity: if player hasn't moved (outside pit service & crash stop), pause and ask to retire
+      if (!this.inPit && this.crashPenaltyTimer <= 0) {
+        const movedDist = Math.hypot(this.px - this.idleAnchorX, this.pz - this.idleAnchorZ);
+        if (movedDist >= 0.45 || Math.abs(this.pSpeed) >= 0.65) {
+          this.idleTimer = 0;
+          this.idleAnchorX = this.px;
+          this.idleAnchorZ = this.pz;
+        } else {
+          this.idleTimer += dt;
+          if (this.idleTimer >= 40) {
+            this.idleTimer = 40;
+            this.pSpeed = 0;
+            this.drsActive = false;
+            this.handbrakeActive = false;
+            this.retirePromptOpen = true;
+            this.retirePausedAtMs = performance.now();
+            this.triggerRadio('No movement for 40s — do you want to retire?', 'red', true);
+            this.audio.updateEngine(0, false, false, true, false, stats.engine.pitchMult, stats.engine.filterBoost, stats.engine.wave);
+            this.audio.updateSkid(false, 0);
+            this.emitHud(true);
+            return;
+          }
+        }
+      } else {
+        this.idleTimer = 0;
+        this.idleAnchorX = this.px;
+        this.idleAnchorZ = this.pz;
       }
 
       // Spline progress & lap tracking
@@ -2506,6 +2595,7 @@ export class F1GameEngine {
       pitFeeCountdown: Math.ceil(this.pitFeeTimer),
       pitFeeAmount: this.pitFeeAmount,
       pitFeePaid: this.pitFeePaid,
+      retirePromptOpen: this.retirePromptOpen,
       results: standings,
       minimapCars: [
         { id: 'player', x: this.px, z: this.pz, angle: this.pAngle, color: this.team.primaryColor, isPlayer: true },

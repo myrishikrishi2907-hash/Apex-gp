@@ -1138,6 +1138,7 @@ export interface HudSnapshot {
   pitFeeCountdown: number;
   pitFeeAmount: number;
   pitFeePaid: boolean;
+  retirePromptOpen: boolean;
 }
 
 export interface TrackWaypoint {

@@ -142,6 +142,11 @@ const INITIAL_HUD: HudSnapshot = {
   lastPayout: null,
   podiumSequence: 'none',
   podiumExitStage: 'climbing',
+  pitStopsCount: 0,
+  pitFeePending: false,
+  pitFeeCountdown: 0,
+  pitFeeAmount: 0,
+  pitFeePaid: false,
 };
 
 const RADIO_BORDER: Record<HudSnapshot['radioAccent'], string> = {
@@ -996,13 +1001,23 @@ export default function App() {
 
             <div className="flex flex-wrap items-center justify-between gap-2">
               {hud.lastPayout && (
-                <div className="flex items-center gap-2 text-xs font-mono-num">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-mono-num">
                   <span className="text-emerald-400 font-extrabold text-sm">
                     +{formatMoney(hud.lastPayout.totalEarned)}
                   </span>
                   <span className="text-slate-400">
-                    Bal {formatMoney(hud.lastPayout.newBalance)}
+                    Bal {formatMoney(hud.pitFeePaid ? hud.cash : hud.lastPayout.newBalance)}
                   </span>
+                  {hud.pitFeeAmount > 0 && hud.pitFeePending && (
+                    <span className="text-amber-300 font-semibold">
+                      · Pit fee {formatMoney(hud.pitFeeAmount)} ({hud.pitStopsCount}×) in {hud.pitFeeCountdown}s
+                    </span>
+                  )}
+                  {hud.pitFeeAmount > 0 && hud.pitFeePaid && (
+                    <span className="text-rose-300 font-semibold">
+                      · Pit crew -{formatMoney(hud.pitFeeAmount)} paid
+                    </span>
+                  )}
                   <span className="text-slate-500 hidden sm:inline">
                     · {WEATHER_CONFIGS[hud.weather].label}
                   </span>
@@ -1095,9 +1110,25 @@ export default function App() {
                     {` · ${hud.lastPayout.difficultyMult}x`}
                   </span>
                   <span className="text-white font-semibold">
-                    Bal {formatMoney(hud.lastPayout.newBalance)}
+                    Bal {formatMoney(hud.pitFeePaid ? hud.cash : hud.lastPayout.newBalance)}
                   </span>
                 </div>
+                {hud.pitFeeAmount > 0 && (
+                  <div
+                    className={`mt-2 pt-2 border-t border-white/10 flex items-center justify-between text-[11px] font-mono-num ${
+                      hud.pitFeePaid ? 'text-rose-300' : 'text-amber-300'
+                    }`}
+                  >
+                    <span>
+                      Pit crew fee ({hud.pitStopsCount} {hud.pitStopsCount === 1 ? 'stop' : 'stops'})
+                    </span>
+                    <span className="font-bold">
+                      {hud.pitFeePaid
+                        ? `-${formatMoney(hud.pitFeeAmount)} paid`
+                        : `${formatMoney(hud.pitFeeAmount)} due in ${hud.pitFeeCountdown}s`}
+                    </span>
+                  </div>
+                )}
               </div>
             )}
 

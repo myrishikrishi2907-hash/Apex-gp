@@ -39,6 +39,7 @@ import {
   getPitBayLocalZ,
   getTyreById,
   MIN_CUSTOM_WAYPOINTS,
+  PIT_CREW_FEE_PER_STOP,
   PIT_LANE_SPEED_LIMIT,
   PIT_TRIGGER_RADIUS,
   PLAYER_CONFIG,
@@ -231,6 +232,12 @@ export class F1GameEngine {
   private rivalCrashCount = 0;
   private crashPenaltyTimer = 0;
   private lastPayout: RacePayoutBreakdown | null = null;
+  private playerPitStops = 0;
+  private pitFeeStops = 0;
+  private pitFeePending = false;
+  private pitFeeTimer = 0;
+  private pitFeeAmount = 0;
+  private pitFeePaid = false;
   private pitCrewActive = false;
   private sectorPassed = false;
   private warnedTyres = false;
@@ -812,9 +819,10 @@ export class F1GameEngine {
     const stats = this.getStats();
     this.pitStopMenuOpen = false;
     this.inPit = true;
+    this.playerPitStops += 1;
     this.pitTimer = diffCfg.pitDuration * stats.pitDurationMult;
     this.phase = 'racing';
-    this.triggerRadio(`Box, box! Fitting ${tyre.shortLabel} tyres...`, 'gold', true);
+    this.triggerRadio(`Box, box! Fitting ${tyre.shortLabel} tyres... (Stop #${this.playerPitStops})`, 'gold', true);
     this.audio.playPitGun();
     this.emitHud(true);
   }
@@ -1355,6 +1363,13 @@ export class F1GameEngine {
     this.playerFinished = false;
     this.nextFinishOrder = 1;
     this.playerFinishOrder = 99;
+    this.playerPitStops = 0;
+    if (!this.pitFeePending) {
+      this.pitFeeStops = 0;
+      this.pitFeeAmount = 0;
+      this.pitFeePaid = false;
+      this.pitFeeTimer = 0;
+    }
 
     const curveLen = Math.max(120, this.circuit.curve.getLength());
     RIVAL_CONFIGS.forEach((cfg, idx) => {
@@ -1431,6 +1446,14 @@ export class F1GameEngine {
     const wx = this.podiumActive ? 0 : this.px;
     const wz = this.podiumActive ? 0 : this.pz;
     this.weatherParticles.update(dt, wx, wz);
+
+    // 10-second post-race pit crew payment timer runs across every screen
+    if (this.pitFeePending) {
+      this.pitFeeTimer = Math.max(0, this.pitFeeTimer - dt);
+      if (this.pitFeeTimer <= 0) {
+        this.chargePendingPitFee();
+      }
+    }
 
     if (this.podiumActive && this.podiumStage) {
       this.showcaseTime += dt;
@@ -1803,7 +1826,7 @@ export class F1GameEngine {
         } else if (this.lap >= this.totalLaps) {
           this.playerFinished = true;
           this.playerFinishOrder = this.nextFinishOrder++;
-          this.concludeRace(this.team.name, true);
+          this.concludeRace();
         } else {
           this.lap += 1;
           const isFinal = this.lap === this.totalLaps;
@@ -2015,8 +2038,12 @@ export class F1GameEngine {
           if (r.lap >= this.totalLaps) {
             r.finished = true;
             r.finishOrder = this.nextFinishOrder++;
-            if (this.phase === 'racing' && !this.playerFinished) {
-              this.concludeRace(r.name, false);
+            if (r.finishOrder === 1 && !this.playerFinished) {
+              this.triggerRadio(
+                `${r.name} crossed the line P1! Keep going to finish your race!`,
+                'cyan',
+                false
+              );
             }
           } else {
             r.lap += 1;
@@ -2311,8 +2338,33 @@ export class F1GameEngine {
     }));
   }
 
-  private concludeRace(winnerName: string, playerWon: boolean): void {
+  private chargePendingPitFee(): void {
+    if (!this.pitFeePending) return;
+    const fee = this.pitFeeAmount;
+    const stops = this.pitFeeStops;
+    this.pitFeePending = false;
+    this.pitFeeTimer = 0;
+    this.pitFeePaid = true;
+    const paid = Math.min(this.cash, fee);
+    this.cash = Math.max(0, this.cash - paid);
+    this.persistEconomy();
+    if (paid > 0) {
+      this.audio.playPurchase();
+    }
+    this.triggerRadio(
+      `Paid pit crew ${formatMoney(paid)} (${stops} pit ${stops === 1 ? 'stop' : 'stops'} × ${formatMoney(PIT_CREW_FEE_PER_STOP)}).`,
+      'gold',
+      true
+    );
+    this.emitHud(true);
+  }
+
+  private concludeRace(): void {
     if (this.phase === 'finished') return;
+    // Settle any previous race's pending pit crew fee before crediting new prize money
+    if (this.pitFeePending) {
+      this.chargePendingPitFee();
+    }
     this.phase = 'finished';
     this.pSpeed = 0; // Stop the car immediately on crossing the checkered flag
     this.drsActive = false;
@@ -2323,26 +2375,43 @@ export class F1GameEngine {
     this.cash = payout.newBalance;
     this.lastPayout = payout;
     this.persistEconomy();
+
+    // Schedule pit crew payment 10 seconds after the race finishes (scaled per pit stop)
+    this.pitFeeStops = this.playerPitStops;
+    this.pitFeeAmount = this.playerPitStops * PIT_CREW_FEE_PER_STOP;
+    this.pitFeePaid = false;
+    if (this.pitFeeAmount > 0) {
+      this.pitFeePending = true;
+      this.pitFeeTimer = 10.0;
+    } else {
+      this.pitFeePending = false;
+      this.pitFeeTimer = 0;
+    }
+
     const standings = this.getStandings();
     const isPodium = pos <= 3;
     if (isPodium) {
       this.startDriverExitSequence(standings.slice(0, 3));
     }
-    if (playerWon) {
+    const feeNote =
+      this.pitFeeAmount > 0
+        ? ` Pit crew fee ${formatMoney(this.pitFeeAmount)} due in 10s.`
+        : '';
+    if (pos === 1) {
       this.triggerRadio(
-        `CHAMPION P${pos}! Out of the car — time for the podium! (${formatMoney(payout.totalEarned)})`,
+        `Checkered flag! You finished P1 — Champion! Out of the car for the champagne celebration! (+${formatMoney(payout.totalEarned)})${feeNote}`,
         'gold',
         false
       );
     } else if (isPodium) {
       this.triggerRadio(
-        `PODIUM P${pos}! ${winnerName} wins P1. Trophy ceremony! Earned ${formatMoney(payout.totalEarned)}!`,
+        `Checkered flag! You finished P${pos} — Podium! Out of the car for the champagne celebration! (+${formatMoney(payout.totalEarned)})${feeNote}`,
         'gold',
         false
       );
     } else {
       this.triggerRadio(
-        `Checkered flag! ${winnerName} wins P1. You finished P${pos} — earned ${formatMoney(payout.totalEarned)}!`,
+        `Checkered flag! You finished P${pos}! Earned +${formatMoney(payout.totalEarned)}.${feeNote}`,
         'gold',
         false
       );
@@ -2429,6 +2498,14 @@ export class F1GameEngine {
       lastPayout: this.lastPayout,
       podiumSequence: this.podiumSequence,
       podiumExitStage: this.podiumExitStage,
+      pitStopsCount:
+        this.phase === 'finished' || this.pitFeePending || this.pitFeePaid
+          ? this.pitFeeStops
+          : this.playerPitStops,
+      pitFeePending: this.pitFeePending,
+      pitFeeCountdown: Math.ceil(this.pitFeeTimer),
+      pitFeeAmount: this.pitFeeAmount,
+      pitFeePaid: this.pitFeePaid,
       results: standings,
       minimapCars: [
         { id: 'player', x: this.px, z: this.pz, angle: this.pAngle, color: this.team.primaryColor, isPlayer: true },

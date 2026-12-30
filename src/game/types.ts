@@ -1072,6 +1072,8 @@ export function calculateRacePayout(
   };
 }
 
+export const PIT_CREW_FEE_PER_STOP = 2500;
+
 export function formatMoney(amount: number): string {
   return `$${Math.max(0, Math.round(amount)).toLocaleString('en-US')}`;
 }
@@ -1131,6 +1133,11 @@ export interface HudSnapshot {
   lastPayout: RacePayoutBreakdown | null;
   podiumSequence: PodiumSequence;
   podiumExitStage: PodiumExitStage;
+  pitStopsCount: number;
+  pitFeePending: boolean;
+  pitFeeCountdown: number;
+  pitFeeAmount: number;
+  pitFeePaid: boolean;
 }
 
 export interface TrackWaypoint {

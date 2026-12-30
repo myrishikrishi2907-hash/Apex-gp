@@ -41,6 +41,7 @@ import {
   ENGINE_CATALOG,
   formatMoney,
   getCarById,
+  getPrincipalById,
   getTyreById,
   MAX_LAPS,
   MIN_LAPS,
@@ -148,6 +149,9 @@ const INITIAL_HUD: HudSnapshot = {
   pitFeeAmount: 0,
   pitFeePaid: false,
   retirePromptOpen: false,
+  ownedPrincipalIds: [],
+  equippedPrincipalId: null,
+  radioSpeaking: false,
 };
 
 const RADIO_BORDER: Record<HudSnapshot['radioAccent'], string> = {
@@ -451,8 +455,21 @@ export default function App() {
               RADIO_BORDER[hud.radioAccent]
             }`}
           >
-            <div className="text-xs font-medium tracking-wide whitespace-nowrap">
-              <span className="opacity-70 mr-2 font-mono-num">Radio</span>
+            <div className="flex items-center justify-center gap-1.5 text-xs font-medium tracking-wide whitespace-nowrap">
+              {hud.muted ? (
+                <VolumeX className="w-3.5 h-3.5 opacity-60 shrink-0" />
+              ) : (
+                <Volume2
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    hud.radioSpeaking ? 'text-emerald-400 animate-pulse' : 'opacity-80'
+                  }`}
+                />
+              )}
+              <span className="opacity-75 mr-1 font-mono-num">
+                {hud.equippedPrincipalId
+                  ? `${getPrincipalById(hud.equippedPrincipalId).name} Radio`
+                  : 'Radio'}
+              </span>
               <span className="text-white">{hud.radioMsg}</span>
             </div>
           </div>
@@ -545,6 +562,8 @@ export default function App() {
           activeTyreId={hud.activeTyreId}
           ownedAccessoryIds={hud.ownedAccessoryIds}
           equippedAccessoryIds={hud.equippedAccessoryIds}
+          ownedPrincipalIds={hud.ownedPrincipalIds}
+          equippedPrincipalId={hud.equippedPrincipalId}
           onTeamChange={(t) => engineRef.current?.setTeamConfig(t)}
           onDifficultyChange={(d) => engineRef.current?.setDifficulty(d)}
           onLapsChange={(l) => engineRef.current?.setTotalLaps(l)}
@@ -552,6 +571,7 @@ export default function App() {
           onSelectEngine={(id) => engineRef.current?.buyOrEquipEngine(id)}
           onSelectTyre={(id) => engineRef.current?.buyOrEquipTyre(id)}
           onSelectAccessory={(id) => engineRef.current?.buyOrEquipAccessory(id)}
+          onSelectPrincipal={(id) => engineRef.current?.buyOrEquipPrincipal(id)}
           onClose={() => engineRef.current?.closeGarage()}
           onStartRace={() => engineRef.current?.startRace()}
         />
@@ -1142,6 +1162,9 @@ export default function App() {
                     Base {formatMoney(hud.lastPayout.baseReward)}
                     {hud.lastPayout.winBonus > 0 ? ` · Win +${formatMoney(hud.lastPayout.winBonus)}` : ''}
                     {hud.lastPayout.lapBonus > 0 ? ` · Laps +${formatMoney(hud.lastPayout.lapBonus)}` : ''}
+                    {hud.lastPayout.principalBonus > 0
+                      ? ` · Principal +${formatMoney(hud.lastPayout.principalBonus)}`
+                      : ''}
                     {` · ${hud.lastPayout.difficultyMult}x`}
                   </span>
                   <span className="text-white font-semibold">

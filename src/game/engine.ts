@@ -37,6 +37,7 @@ import {
   getCombinedCarStats,
   getEngineById,
   getPitBayLocalZ,
+  getPrincipalById,
   getTyreById,
   MIN_CUSTOM_WAYPOINTS,
   PIT_CREW_FEE_PER_STOP,
@@ -48,6 +49,7 @@ import {
   RIVAL_CONFIGS,
   ROAD_HALF_WIDTH,
   STARTING_CASH,
+  TEAM_PRINCIPAL_CATALOG,
   TRACK_WAYPOINTS,
   TYRE_CATALOG,
   WEATHER_CONFIGS,
@@ -221,6 +223,9 @@ export class F1GameEngine {
   private activeTyreId: TyreId = 'soft';
   private ownedAccessoryIds: string[] = ['aero-1', 'brakes-1', 'ers-1', 'crash-2'];
   private equippedAccessoryIds: Record<AccessorySlot, string> = { ...DEFAULT_EQUIPPED_ACCESSORIES };
+  private ownedPrincipalIds: string[] = [];
+  private equippedPrincipalId: string | null = null;
+  private radioSpeaking = false;
   private qualifyingTimeLeftMs = QUALIFYING_DURATION_MS;
   private qualifyingElapsedMs = 0;
   private qualifyingBestMs: number | null = null;
@@ -340,6 +345,8 @@ export class F1GameEngine {
           activeTyreId?: TyreId;
           ownedAccessoryIds?: string[];
           equippedAccessoryIds?: Partial<Record<AccessorySlot, string>>;
+          ownedPrincipalIds?: string[];
+          equippedPrincipalId?: string | null;
         };
         if (typeof parsed.cash === 'number' && Number.isFinite(parsed.cash) && parsed.cash >= 0) {
           this.cash = Math.round(parsed.cash);
@@ -393,6 +400,21 @@ export class F1GameEngine {
               }
             }
           });
+        }
+        if (Array.isArray(parsed.ownedPrincipalIds)) {
+          this.ownedPrincipalIds = Array.from(
+            new Set(
+              parsed.ownedPrincipalIds.filter((id) =>
+                TEAM_PRINCIPAL_CATALOG.some((p) => p.id === id)
+              )
+            )
+          );
+        }
+        if (
+          typeof parsed.equippedPrincipalId === 'string' &&
+          this.ownedPrincipalIds.includes(parsed.equippedPrincipalId)
+        ) {
+          this.equippedPrincipalId = parsed.equippedPrincipalId;
         }
       }
     } catch {
@@ -618,7 +640,8 @@ export class F1GameEngine {
       this.equippedCarId,
       this.equippedEngineId,
       this.activeTyreId,
-      this.equippedAccessoryIds
+      this.equippedAccessoryIds,
+      this.equippedPrincipalId
     );
   }
 
@@ -816,8 +839,12 @@ export class F1GameEngine {
     this.phase = 'lights';
     this.lightTimer = 0;
     this.lightsLit = 0;
-    this.radioMsg = `Starting P${pGrid} · Wait for the 5 red lights... (${DIFFICULTY_CONFIGS[this.difficulty].label} · ${this.totalLaps}L)`;
-    this.radioAccent = 'red';
+    this.triggerRadio(
+      `Starting P${pGrid} · Wait for the 5 red lights... (${DIFFICULTY_CONFIGS[this.difficulty].label} · ${this.totalLaps}L)`,
+      'red',
+      true,
+      true
+    );
     this.emitHud(true);
   }
 
@@ -1065,6 +1092,8 @@ export class F1GameEngine {
           activeTyreId: this.activeTyreId,
           ownedAccessoryIds: this.ownedAccessoryIds,
           equippedAccessoryIds: this.equippedAccessoryIds,
+          ownedPrincipalIds: this.ownedPrincipalIds,
+          equippedPrincipalId: this.equippedPrincipalId,
         })
       );
     } catch {
@@ -1171,6 +1200,38 @@ export class F1GameEngine {
       ? `Equipped ${acc.name}`
       : `Bought & fitted ${acc.name}!`;
     this.radioAccent = 'green';
+    this.emitHud(true);
+  }
+
+  public buyOrEquipPrincipal(principalId: string): void {
+    this.audio.unlock();
+    const principal = TEAM_PRINCIPAL_CATALOG.find((p) => p.id === principalId);
+    if (!principal) return;
+    const owned = this.ownedPrincipalIds.includes(principal.id);
+    if (!owned) {
+      if (this.cash < principal.price) {
+        this.triggerRadio(
+          `Need ${formatMoney(principal.price - this.cash)} more to hire ${principal.name}.`,
+          'red',
+          false
+        );
+        this.emitHud(true);
+        return;
+      }
+      this.cash -= principal.price;
+      this.ownedPrincipalIds = [...this.ownedPrincipalIds, principal.id];
+      this.audio.playPurchase();
+    }
+    this.equippedPrincipalId = principal.id;
+    this.persistEconomy();
+    this.triggerRadio(
+      owned
+        ? `${principal.name} back on the pit wall — radio check, loud and clear!`
+        : `Hired Team Principal ${principal.name}! Radio check, loud and clear!`,
+      'green',
+      true,
+      true
+    );
     this.emitHud(true);
   }
 
@@ -1458,11 +1519,23 @@ export class F1GameEngine {
     _currentLook.set(m.startLineX, 1.4, m.startLineZ);
   }
 
-  private triggerRadio(msg: string, accent: HudSnapshot['radioAccent'], chirp = true): void {
+  private triggerRadio(
+    msg: string,
+    accent: HudSnapshot['radioAccent'],
+    chirp = true,
+    speak = true
+  ): void {
     this.radioMsg = msg;
     this.radioAccent = accent;
     if (chirp) {
       this.audio.playRadioChirp();
+    }
+    if (speak) {
+      const principal = getPrincipalById(this.equippedPrincipalId);
+      this.audio.speakRadio(msg, principal.voicePitch, principal.voiceRate, (speaking) => {
+        this.radioSpeaking = speaking;
+        this.emitHud(true);
+      });
     }
   }
 
@@ -2460,14 +2533,23 @@ export class F1GameEngine {
     this.handbrakeActive = false;
     this.crashPenaltyTimer = 0;
     const pos = this.getPlayerPosition();
-    const payout = calculateRacePayout(pos, this.difficulty, this.totalLaps, this.cash);
+    const stats = this.getStats();
+    const payout = calculateRacePayout(
+      pos,
+      this.difficulty,
+      this.totalLaps,
+      this.cash,
+      stats.principal.prizeBonusMult
+    );
     this.cash = payout.newBalance;
     this.lastPayout = payout;
     this.persistEconomy();
 
-    // Schedule pit crew payment 10 seconds after the race finishes (scaled per pit stop)
+    // Schedule pit crew payment 10 seconds after the race finishes (scaled per pit stop & Team Principal discount)
     this.pitFeeStops = this.playerPitStops;
-    this.pitFeeAmount = this.playerPitStops * PIT_CREW_FEE_PER_STOP;
+    this.pitFeeAmount = Math.round(
+      this.playerPitStops * PIT_CREW_FEE_PER_STOP * stats.principal.pitFeeDiscountMult
+    );
     this.pitFeePaid = false;
     if (this.pitFeeAmount > 0) {
       this.pitFeePending = true;
@@ -2574,6 +2656,9 @@ export class F1GameEngine {
       activeTyreId: this.activeTyreId,
       ownedAccessoryIds: [...this.ownedAccessoryIds],
       equippedAccessoryIds: { ...this.equippedAccessoryIds },
+      ownedPrincipalIds: [...this.ownedPrincipalIds],
+      equippedPrincipalId: this.equippedPrincipalId,
+      radioSpeaking: this.radioSpeaking,
       qualifyingTimeLeftMs: this.qualifyingTimeLeftMs,
       qualifyingBestMs: this.qualifyingBestMs,
       qualifyingTargetMs: this.qualifyingTargetMs,

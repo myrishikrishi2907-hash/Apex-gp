@@ -957,6 +957,193 @@ export const DEFAULT_EQUIPPED_ACCESSORIES: Record<AccessorySlot, string> = {
   crash: 'crash-2',
 };
 
+export interface TeamPrincipalSpec {
+  id: string;
+  name: string;
+  role: string;
+  price: number;
+  pitDurationMult: number;
+  tyreWearMult: number;
+  prizeBonusMult: number;
+  pitFeeDiscountMult: number;
+  voicePitch: number;
+  voiceRate: number;
+  accentColor: string;
+  summary: string;
+}
+
+export const STOCK_PRINCIPAL: TeamPrincipalSpec = {
+  id: 'tp-0',
+  name: 'Race Engineer',
+  role: 'Stock Pit Wall',
+  price: 0,
+  pitDurationMult: 1.0,
+  tyreWearMult: 1.0,
+  prizeBonusMult: 1.0,
+  pitFeeDiscountMult: 1.0,
+  voicePitch: 1.0,
+  voiceRate: 1.06,
+  accentColor: '#94A3B8',
+  summary: 'Standard pit wall & radio calls',
+};
+
+export const TEAM_PRINCIPAL_CATALOG: TeamPrincipalSpec[] = [
+  {
+    id: 'tp-1',
+    name: 'Alex Mercer',
+    role: 'Club Strategist',
+    price: 8000,
+    pitDurationMult: 0.94,
+    tyreWearMult: 0.98,
+    prizeBonusMult: 1.05,
+    pitFeeDiscountMult: 0.92,
+    voicePitch: 0.94,
+    voiceRate: 1.06,
+    accentColor: '#38BDF8',
+    summary: '-6% pit time · -8% crew fee · +5% prize',
+  },
+  {
+    id: 'tp-2',
+    name: 'Elena Vance',
+    role: 'Telemetry Analyst',
+    price: 16000,
+    pitDurationMult: 0.91,
+    tyreWearMult: 0.96,
+    prizeBonusMult: 1.08,
+    pitFeeDiscountMult: 0.88,
+    voicePitch: 1.16,
+    voiceRate: 1.08,
+    accentColor: '#F472B6',
+    summary: '-9% pit time · -12% crew fee · +8% prize',
+  },
+  {
+    id: 'tp-3',
+    name: 'Marco Bellini',
+    role: 'Tifosi Tactician',
+    price: 28000,
+    pitDurationMult: 0.88,
+    tyreWearMult: 0.94,
+    prizeBonusMult: 1.1,
+    pitFeeDiscountMult: 0.84,
+    voicePitch: 0.88,
+    voiceRate: 1.1,
+    accentColor: '#EF4444',
+    summary: '-12% pit time · -6% tyre wear · +10% prize',
+  },
+  {
+    id: 'tp-4',
+    name: 'Kenji Sato',
+    role: 'Data Chief',
+    price: 44000,
+    pitDurationMult: 0.85,
+    tyreWearMult: 0.93,
+    prizeBonusMult: 1.12,
+    pitFeeDiscountMult: 0.8,
+    voicePitch: 1.02,
+    voiceRate: 1.12,
+    accentColor: '#22D3EE',
+    summary: '-15% pit time · -20% crew fee · +12% prize',
+  },
+  {
+    id: 'tp-5',
+    name: 'Claire Moreau',
+    role: 'Endurance Director',
+    price: 68000,
+    pitDurationMult: 0.82,
+    tyreWearMult: 0.9,
+    prizeBonusMult: 1.15,
+    pitFeeDiscountMult: 0.76,
+    voicePitch: 1.12,
+    voiceRate: 1.04,
+    accentColor: '#A78BFA',
+    summary: '-18% pit time · -10% tyre wear · +15% prize',
+  },
+  {
+    id: 'tp-6',
+    name: 'Viktor Lindqvist',
+    role: 'Nordic Principal',
+    price: 98000,
+    pitDurationMult: 0.79,
+    tyreWearMult: 0.89,
+    prizeBonusMult: 1.18,
+    pitFeeDiscountMult: 0.72,
+    voicePitch: 0.82,
+    voiceRate: 1.02,
+    accentColor: '#34D399',
+    summary: '-21% pit time · -28% crew fee · +18% prize',
+  },
+  {
+    id: 'tp-7',
+    name: 'Sofia Alvarez',
+    role: 'Paddock Boss',
+    price: 138000,
+    pitDurationMult: 0.76,
+    tyreWearMult: 0.88,
+    prizeBonusMult: 1.22,
+    pitFeeDiscountMult: 0.68,
+    voicePitch: 1.18,
+    voiceRate: 1.1,
+    accentColor: '#FB923C',
+    summary: '-24% pit time · -32% crew fee · +22% prize',
+  },
+  {
+    id: 'tp-8',
+    name: "Liam O'Connor",
+    role: 'Pit Wall Veteran',
+    price: 185000,
+    pitDurationMult: 0.74,
+    tyreWearMult: 0.87,
+    prizeBonusMult: 1.25,
+    pitFeeDiscountMult: 0.64,
+    voicePitch: 0.9,
+    voiceRate: 1.08,
+    accentColor: '#10B981',
+    summary: '-26% pit time · -13% tyre wear · +25% prize',
+  },
+  {
+    id: 'tp-9',
+    name: 'Nadia Al-Mansoor',
+    role: 'Title Architect',
+    price: 250000,
+    pitDurationMult: 0.71,
+    tyreWearMult: 0.86,
+    prizeBonusMult: 1.28,
+    pitFeeDiscountMult: 0.58,
+    voicePitch: 1.1,
+    voiceRate: 1.06,
+    accentColor: '#FACC15',
+    summary: '-29% pit time · -42% crew fee · +28% prize',
+  },
+  {
+    id: 'tp-10',
+    name: 'Julian Sterling',
+    role: 'Works Mogul',
+    price: 340000,
+    pitDurationMult: 0.68,
+    tyreWearMult: 0.85,
+    prizeBonusMult: 1.32,
+    pitFeeDiscountMult: 0.54,
+    voicePitch: 0.85,
+    voiceRate: 1.05,
+    accentColor: '#60A5FA',
+    summary: '-32% pit time · -46% crew fee · +32% prize',
+  },
+  {
+    id: 'tp-11',
+    name: 'Aurelia Thorne',
+    role: 'Apex Legend Boss',
+    price: 460000,
+    pitDurationMult: 0.64,
+    tyreWearMult: 0.83,
+    prizeBonusMult: 1.38,
+    pitFeeDiscountMult: 0.5,
+    voicePitch: 1.06,
+    voiceRate: 1.07,
+    accentColor: '#F59E0B',
+    summary: '-36% pit time · -50% crew fee · +38% prize',
+  },
+];
+
 export const QUALIFYING_DURATION_MS = 60000;
 
 export interface QualifyingEntry {
@@ -972,6 +1159,7 @@ export interface CombinedCarStats {
   car: CarSpec;
   engine: EngineSpec;
   tyre: TyreSpec;
+  principal: TeamPrincipalSpec;
   topSpeed: number;
   accelRate: number;
   handling: number;
@@ -999,15 +1187,22 @@ export function getAccessoryById(id: string): AccessorySpec | undefined {
   return ACCESSORY_CATALOG.find((a) => a.id === id);
 }
 
+export function getPrincipalById(id: string | null | undefined): TeamPrincipalSpec {
+  if (!id) return STOCK_PRINCIPAL;
+  return TEAM_PRINCIPAL_CATALOG.find((p) => p.id === id) ?? STOCK_PRINCIPAL;
+}
+
 export function getCombinedCarStats(
   carId: string,
   engineId: string,
   tyreId: TyreId = 'soft',
-  accessories: Record<AccessorySlot, string> = DEFAULT_EQUIPPED_ACCESSORIES
+  accessories: Record<AccessorySlot, string> = DEFAULT_EQUIPPED_ACCESSORIES,
+  principalId: string | null = null
 ): CombinedCarStats {
   const car = getCarById(carId);
   const engine = getEngineById(engineId);
   const tyre = getTyreById(tyreId);
+  const principal = getPrincipalById(principalId);
   const aero = getAccessoryById(accessories.aero);
   const brakes = getAccessoryById(accessories.brakes);
   const ers = getAccessoryById(accessories.ers);
@@ -1016,7 +1211,7 @@ export function getCombinedCarStats(
   const handlingBonus = aero?.handlingBonus ?? 0;
   const drsAcc = aero?.drsBonusAdd ?? 0;
   const brakeBonus = brakes?.brakeBonus ?? 0;
-  const pitDurationMult = brakes?.pitDurationMult ?? 1.0;
+  const pitDurationMult = (brakes?.pitDurationMult ?? 1.0) * principal.pitDurationMult;
   const ersAccel = ers?.accelMult ?? 1.0;
   const maxCrashes = crash?.crashAllowance ?? 2;
 
@@ -1024,11 +1219,12 @@ export function getCombinedCarStats(
     car,
     engine,
     tyre,
+    principal,
     topSpeed: (car.topSpeed + engine.speedBonus) * tyre.speedMult,
     accelRate: car.accelRate * engine.accelMult * ersAccel,
     handling: (car.handling + handlingBonus) * tyre.handlingMult,
     drsBonus: car.drsBonus + engine.drsBonusAdd + drsAcc,
-    tyreWearMult: car.tyreWearMult * tyre.wearMult,
+    tyreWearMult: car.tyreWearMult * tyre.wearMult * principal.tyreWearMult,
     brakeRate: car.brakeRate + brakeBonus,
     offTrackGrip: tyre.offTrackGrip,
     pitDurationMult,
@@ -1043,6 +1239,7 @@ export interface RacePayoutBreakdown {
   difficultyLabel: string;
   difficultyMult: number;
   lapBonus: number;
+  principalBonus: number;
   totalEarned: number;
   newBalance: number;
 }
@@ -1051,15 +1248,18 @@ export function calculateRacePayout(
   position: number,
   difficulty: Difficulty,
   totalLaps: number,
-  currentCash: number
+  currentCash: number,
+  principalPrizeMult = 1.0
 ): RacePayoutBreakdown {
   const posTable = [35000, 26000, 20000, 16000, 13000, 10500, 8500, 7000, 5800, 4800, 4000];
   const baseReward = posTable[Math.min(posTable.length - 1, Math.max(0, position - 1))];
   const winBonus = position === 1 ? 15000 : position === 2 ? 5000 : position === 3 ? 2000 : 0;
   const diffMult = difficulty === 'legend' ? 1.85 : difficulty === 'pro' ? 1.35 : 1.0;
   const lapBonus = Math.max(0, totalLaps - 1) * (position === 1 ? 5500 : 2800);
-  const raw = (baseReward + winBonus + lapBonus) * diffMult;
-  const totalEarned = Math.round(raw / 500) * 500;
+  const rawBase = (baseReward + winBonus + lapBonus) * diffMult;
+  const baseTotal = Math.round(rawBase / 500) * 500;
+  const totalEarned = Math.round((rawBase * principalPrizeMult) / 500) * 500;
+  const principalBonus = Math.max(0, totalEarned - baseTotal);
   return {
     position,
     baseReward,
@@ -1067,6 +1267,7 @@ export function calculateRacePayout(
     difficultyLabel: DIFFICULTY_CONFIGS[difficulty].label,
     difficultyMult: diffMult,
     lapBonus,
+    principalBonus,
     totalEarned,
     newBalance: currentCash + totalEarned,
   };
@@ -1120,6 +1321,9 @@ export interface HudSnapshot {
   activeTyreId: TyreId;
   ownedAccessoryIds: string[];
   equippedAccessoryIds: Record<AccessorySlot, string>;
+  ownedPrincipalIds: string[];
+  equippedPrincipalId: string | null;
+  radioSpeaking: boolean;
   qualifyingTimeLeftMs: number;
   qualifyingBestMs: number | null;
   qualifyingTargetMs: number;

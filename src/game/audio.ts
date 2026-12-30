@@ -22,6 +22,11 @@ export class RaceAudio {
   private prevThrottle = false;
   private shiftCutTimer = 0;
   private lastPopTime = 0;
+  private radioDuckUntil = 0;
+  private lastSpokenText = '';
+  private lastSpokenAt = 0;
+  private radioSpeaking = false;
+  private onRadioSpeakingChange?: (speaking: boolean) => void;
 
   private makeDistortionCurve(amount: number): Float32Array<ArrayBuffer> {
     const samples = 256;
@@ -41,6 +46,9 @@ export class RaceAudio {
 
   public setMuted(muted: boolean): void {
     this.muted = muted;
+    if (muted) {
+      this.stopSpeech();
+    }
     if (this.ctx) {
       const now = this.ctx.currentTime;
       if (this.masterGain) {
@@ -52,6 +60,21 @@ export class RaceAudio {
       if (this.windGain && muted) {
         this.windGain.gain.setTargetAtTime(0, now, 0.04);
       }
+    }
+  }
+
+  private stopSpeech(): void {
+    this.radioDuckUntil = 0;
+    if (this.radioSpeaking) {
+      this.radioSpeaking = false;
+      this.onRadioSpeakingChange?.(false);
+    }
+    try {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    } catch {
+      // Safe ignore
     }
   }
 
@@ -308,17 +331,25 @@ export class RaceAudio {
       0.035
     );
 
-    const targetGain = (throttle ? 0.078 + rpmNorm * 0.035 : 0.03 + clamped * 0.02) * cutMult;
+    const radioDuck =
+      this.radioSpeaking || performance.now() < this.radioDuckUntil ? 0.42 : 1.0;
+
+    const targetGain =
+      (throttle ? 0.078 + rpmNorm * 0.035 : 0.03 + clamped * 0.02) * cutMult * radioDuck;
     this.engineGain.gain.setTargetAtTime(targetGain, now, 0.03);
 
     // Turbo / ERS whistle tracks high RPM under load
     const turboFreq = (1400 + rpmNorm * 2200 + clamped * 800) * (0.9 + pitchMult * 0.1);
     this.turboOsc.frequency.setTargetAtTime(turboFreq, now, 0.05);
-    this.turboGain.gain.setTargetAtTime(throttle ? clamped * 0.0085 : 0, now, 0.06);
+    this.turboGain.gain.setTargetAtTime(throttle ? clamped * 0.0085 * radioDuck : 0, now, 0.06);
 
     // High-speed aero wind rush
     this.windFilter.frequency.setTargetAtTime(380 + clamped * 920, now, 0.08);
-    this.windGain.gain.setTargetAtTime(clamped > 0.2 ? (clamped - 0.2) * 0.036 : 0, now, 0.08);
+    this.windGain.gain.setTargetAtTime(
+      clamped > 0.2 ? (clamped - 0.2) * 0.036 * radioDuck : 0,
+      now,
+      0.08
+    );
   }
 
   public updateSkid(active: boolean, intensity: number): void {
@@ -383,9 +414,123 @@ export class RaceAudio {
     this.beep(1080, 280, 'triangle', 0.09);
   }
 
+  private playRadioSquelch(volume = 0.045): void {
+    if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
+    try {
+      const now = this.ctx.currentTime;
+      const dur = 0.06;
+      const buf = this.ctx.createBuffer(1, Math.floor(this.ctx.sampleRate * dur), this.ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < data.length; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = 1850;
+      filter.Q.value = 1.6;
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(volume, now);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.ctx.destination);
+      src.start(now);
+    } catch {
+      // Safe ignore
+    }
+  }
+
   public playRadioChirp(): void {
-    this.beep(980, 65, 'sine', 0.055);
-    window.setTimeout(() => this.beep(1320, 55, 'sine', 0.045), 70);
+    this.playRadioSquelch(0.05);
+    this.beep(1040, 62, 'sine', 0.06);
+    window.setTimeout(() => this.beep(1420, 58, 'sine', 0.05), 68);
+  }
+
+  private formatRadioSpeech(raw: string): string {
+    return raw
+      .replace(/·|—|–/g, ', ')
+      .replace(/\b1:00\b/g, '1 minute')
+      .replace(/(\d+)s\b/g, '$1 seconds')
+      .replace(/\bkm\/h\b/gi, 'kilometers per hour')
+      .replace(/\bP(\d+)\b/g, 'P $1')
+      .replace(/\bDRS\b/g, 'D R S')
+      .replace(/\(\+/g, '(plus ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  public speakRadio(
+    rawText: string,
+    pitch = 1.0,
+    rate = 1.08,
+    onSpeakingChange?: (speaking: boolean) => void
+  ): void {
+    this.onRadioSpeakingChange = onSpeakingChange;
+    if (this.muted || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const spoken = this.formatRadioSpeech(rawText);
+    if (!spoken) return;
+
+    const nowMs = performance.now();
+    if (spoken === this.lastSpokenText && nowMs - this.lastSpokenAt < 1800) {
+      return;
+    }
+    this.lastSpokenText = spoken;
+    this.lastSpokenAt = nowMs;
+    this.radioDuckUntil = nowMs + 2800;
+
+    try {
+      const synth = window.speechSynthesis;
+      synth.cancel();
+      const utter = new SpeechSynthesisUtterance(spoken);
+      utter.pitch = Math.max(0.7, Math.min(1.45, pitch));
+      utter.rate = Math.max(0.85, Math.min(1.3, rate));
+      utter.volume = 0.95;
+
+      const voices = synth.getVoices();
+      const enVoice =
+        voices.find((v) => v.lang.toLowerCase().startsWith('en') && v.localService) ??
+        voices.find((v) => v.lang.toLowerCase().startsWith('en'));
+      if (enVoice) {
+        utter.voice = enVoice;
+      }
+
+      const finishSpeech = () => {
+        this.radioDuckUntil = 0;
+        if (this.radioSpeaking) {
+          this.radioSpeaking = false;
+          this.onRadioSpeakingChange?.(false);
+        }
+        this.playRadioSquelch(0.038);
+      };
+
+      utter.onstart = () => {
+        this.radioSpeaking = true;
+        this.radioDuckUntil = performance.now() + 5000;
+        this.onRadioSpeakingChange?.(true);
+      };
+      utter.onend = finishSpeech;
+      utter.onerror = () => {
+        this.radioDuckUntil = 0;
+        if (this.radioSpeaking) {
+          this.radioSpeaking = false;
+          this.onRadioSpeakingChange?.(false);
+        }
+      };
+
+      window.setTimeout(() => {
+        if (!this.muted) {
+          try {
+            synth.speak(utter);
+          } catch {
+            // Safe ignore
+          }
+        }
+      }, 95);
+    } catch {
+      // Safe ignore if browser blocks speech
+    }
   }
 
   public playPitGun(): void {
@@ -448,6 +593,7 @@ export class RaceAudio {
   }
 
   public dispose(): void {
+    this.stopSpeech();
     try {
       this.engineOsc1?.stop();
       this.engineOsc2?.stop();

@@ -12,6 +12,7 @@ import {
   MAX_LAPS,
   MIN_LAPS,
   PLAYER_CONFIG,
+  TEAM_PRINCIPAL_CATALOG,
   TYRE_CATALOG,
   type AccessorySlot,
   type Difficulty,
@@ -41,6 +42,8 @@ interface GaragePanelProps {
   activeTyreId: TyreId;
   ownedAccessoryIds: string[];
   equippedAccessoryIds: Record<AccessorySlot, string>;
+  ownedPrincipalIds: string[];
+  equippedPrincipalId: string | null;
   initialTab?: GarageTab;
   onTeamChange: (team: TeamConfig) => void;
   onDifficultyChange: (difficulty: Difficulty) => void;
@@ -49,6 +52,7 @@ interface GaragePanelProps {
   onSelectEngine: (engineId: string) => void;
   onSelectTyre: (tyreId: TyreId) => void;
   onSelectAccessory: (accessoryId: string) => void;
+  onSelectPrincipal: (principalId: string) => void;
   onClose: () => void;
   onStartRace: () => void;
 }
@@ -82,6 +86,8 @@ export function GaragePanel({
   activeTyreId,
   ownedAccessoryIds,
   equippedAccessoryIds,
+  ownedPrincipalIds,
+  equippedPrincipalId,
   initialTab = 'cars',
   onTeamChange,
   onDifficultyChange,
@@ -90,6 +96,7 @@ export function GaragePanel({
   onSelectEngine,
   onSelectTyre,
   onSelectAccessory,
+  onSelectPrincipal,
   onClose,
   onStartRace,
 }: GaragePanelProps) {
@@ -99,7 +106,8 @@ export function GaragePanel({
     equippedCarId,
     equippedEngineId,
     activeTyreId,
-    equippedAccessoryIds
+    equippedAccessoryIds,
+    equippedPrincipalId
   );
   const currentCar = combined.car;
   const currentEngine = combined.engine;
@@ -471,6 +479,87 @@ export function GaragePanel({
 
         {tab === 'team' && (
           <div className="space-y-4 pt-1">
+            {/* 11 Purchasable Team Principals */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Team Principals ({TEAM_PRINCIPAL_CATALOG.length})
+                </span>
+                <span className="text-[10px] font-mono-num text-emerald-300 truncate max-w-[165px]">
+                  Active: {combined.principal.name}
+                </span>
+              </div>
+              <div className="space-y-2">
+                {TEAM_PRINCIPAL_CATALOG.map((tp) => {
+                  const owned = ownedPrincipalIds.includes(tp.id);
+                  const active = equippedPrincipalId === tp.id;
+                  const canAfford = cash >= tp.price;
+                  const initials = tp.name
+                    .split(' ')
+                    .map((w) => w[0])
+                    .join('')
+                    .slice(0, 2);
+                  return (
+                    <div
+                      key={tp.id}
+                      className={`p-2.5 rounded-xl border transition-colors ${
+                        active
+                          ? 'bg-amber-400/14 border-amber-400/65'
+                          : 'bg-white/4 border-white/10 hover:border-white/25'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            className="w-8 h-8 rounded-lg flex items-center justify-center text-[11px] font-bold text-slate-950 shrink-0 border border-white/25"
+                            style={{ backgroundColor: tp.accentColor }}
+                          >
+                            {initials}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-xs font-bold text-white truncate">{tp.name}</span>
+                              <span className="text-[10px] text-slate-400 truncate">· {tp.role}</span>
+                            </div>
+                            <div className="text-[10px] font-mono-num text-emerald-300 mt-0.5 truncate">
+                              {tp.summary}
+                            </div>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={active || (!owned && !canAfford)}
+                          onClick={() => onSelectPrincipal(tp.id)}
+                          className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                            active
+                              ? 'bg-amber-400 text-slate-950'
+                              : owned
+                              ? 'bg-white/14 hover:bg-white/24 text-white'
+                              : canAfford
+                              ? 'bg-emerald-400 hover:bg-emerald-300 text-slate-950'
+                              : 'bg-white/8 text-slate-500'
+                          }`}
+                        >
+                          {active ? (
+                            <span className="flex items-center gap-1">
+                              <Check className="w-3 h-3" /> Active
+                            </span>
+                          ) : owned ? (
+                            'Select'
+                          ) : (
+                            formatMoney(tp.price)
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="h-px bg-white/10" />
+
             {/* Team Name & Car Number */}
             <div className="grid grid-cols-[1fr_76px] gap-2.5">
               <label className="block">

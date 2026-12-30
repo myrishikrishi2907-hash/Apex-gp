@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Car, Check, CircleDot, Cog, Minus, Palette, Play, Plus, X } from 'lucide-react';
+import { Car, Check, CircleDot, Cog, Lock, Minus, Palette, Play, Plus, X } from 'lucide-react';
 import {
   ACCENT_PRESETS,
   ACCESSORY_CATALOG,
@@ -10,6 +10,7 @@ import {
   getCombinedCarStats,
   LIVERY_PRESETS,
   MAX_LAPS,
+  MAX_PLAYING_UNLOCK_COST,
   MIN_LAPS,
   PLAYER_CONFIG,
   TEAM_PRINCIPAL_CATALOG,
@@ -44,6 +45,7 @@ interface GaragePanelProps {
   equippedAccessoryIds: Record<AccessorySlot, string>;
   ownedPrincipalIds: string[];
   equippedPrincipalId: string | null;
+  maxPlayingUnlocked: boolean;
   initialTab?: GarageTab;
   onTeamChange: (team: TeamConfig) => void;
   onDifficultyChange: (difficulty: Difficulty) => void;
@@ -57,7 +59,7 @@ interface GaragePanelProps {
   onStartRace: () => void;
 }
 
-const DIFFICULTY_LIST: Difficulty[] = ['rookie', 'pro', 'legend'];
+const DIFFICULTY_LIST: Difficulty[] = ['rookie', 'pro', 'legend', 'max_playing'];
 
 function StatBar({ label, value }: { label: string; value: number }) {
   return (
@@ -88,6 +90,7 @@ export function GaragePanel({
   equippedAccessoryIds,
   ownedPrincipalIds,
   equippedPrincipalId,
+  maxPlayingUnlocked,
   initialTab = 'cars',
   onTeamChange,
   onDifficultyChange,
@@ -657,21 +660,35 @@ export function GaragePanel({
               <span className="block text-xs font-medium text-slate-300 mb-2">
                 Difficulty Level (higher = bigger prize cash)
               </span>
-              <div className="grid grid-cols-3 gap-1 p-1 bg-black/45 border border-white/10 rounded-lg">
+              <div className="grid grid-cols-2 gap-1 p-1 bg-black/45 border border-white/10 rounded-lg">
                 {DIFFICULTY_LIST.map((lvl) => {
                   const active = difficulty === lvl;
+                  const locked = lvl === 'max_playing' && !maxPlayingUnlocked;
+                  const canUnlock = cash >= MAX_PLAYING_UNLOCK_COST;
                   return (
                     <button
                       key={lvl}
                       type="button"
                       onClick={() => onDifficultyChange(lvl)}
-                      className={`py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                      className={`flex items-center justify-center gap-1 py-1.5 px-2 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
                         active
-                          ? 'bg-[#e10600] text-white'
+                          ? lvl === 'max_playing'
+                            ? 'bg-gradient-to-r from-[#e10600] to-amber-500 text-white'
+                            : 'bg-[#e10600] text-white'
+                          : locked
+                          ? canUnlock
+                            ? 'bg-amber-400/18 text-amber-300 border border-amber-400/45 hover:bg-amber-400/28'
+                            : 'bg-black/30 text-slate-500 hover:bg-white/6'
                           : 'text-slate-400 hover:text-white hover:bg-white/8'
                       }`}
                     >
-                      {DIFFICULTY_CONFIGS[lvl].label}
+                      {locked && <Lock className="w-3 h-3 shrink-0" />}
+                      <span>{DIFFICULTY_CONFIGS[lvl].label}</span>
+                      {locked && (
+                        <span className="font-mono-num text-[10px] opacity-90">
+                          {formatMoney(MAX_PLAYING_UNLOCK_COST)}
+                        </span>
+                      )}
                     </button>
                   );
                 })}

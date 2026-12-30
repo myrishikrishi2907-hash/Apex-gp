@@ -12,7 +12,7 @@ export type GamePhase =
 
 export type TrackMode = 'normal' | 'custom';
 
-export type Difficulty = 'rookie' | 'pro' | 'legend';
+export type Difficulty = 'rookie' | 'pro' | 'legend' | 'max_playing';
 
 export type PodiumSequence = 'none' | 'driver_exit' | 'podium';
 export type PodiumExitStage = 'climbing' | 'standing' | 'walking';
@@ -283,6 +283,8 @@ export interface DifficultyConfig {
   gripPenalty: number;
 }
 
+export const MAX_PLAYING_UNLOCK_COST = 40000;
+
 export const DIFFICULTY_CONFIGS: Record<Difficulty, DifficultyConfig> = {
   rookie: {
     id: 'rookie',
@@ -310,6 +312,15 @@ export const DIFFICULTY_CONFIGS: Record<Difficulty, DifficultyConfig> = {
     tyreWearRate: 2.15,
     pitDuration: 2.9,
     gripPenalty: 0.56,
+  },
+  max_playing: {
+    id: 'max_playing',
+    label: 'Max Playing',
+    description: 'Brutal AI machines, shredding tyres, lightning rival pits · 2.6x cash',
+    aiSpeedMultiplier: 1.56,
+    tyreWearRate: 3.35,
+    pitDuration: 4.1,
+    gripPenalty: 0.44,
   },
 };
 
@@ -1254,7 +1265,14 @@ export function calculateRacePayout(
   const posTable = [35000, 26000, 20000, 16000, 13000, 10500, 8500, 7000, 5800, 4800, 4000];
   const baseReward = posTable[Math.min(posTable.length - 1, Math.max(0, position - 1))];
   const winBonus = position === 1 ? 15000 : position === 2 ? 5000 : position === 3 ? 2000 : 0;
-  const diffMult = difficulty === 'legend' ? 1.85 : difficulty === 'pro' ? 1.35 : 1.0;
+  const diffMult =
+    difficulty === 'max_playing'
+      ? 2.6
+      : difficulty === 'legend'
+      ? 1.85
+      : difficulty === 'pro'
+      ? 1.35
+      : 1.0;
   const lapBonus = Math.max(0, totalLaps - 1) * (position === 1 ? 5500 : 2800);
   const rawBase = (baseReward + winBonus + lapBonus) * diffMult;
   const baseTotal = Math.round(rawBase / 500) * 500;
@@ -1323,6 +1341,7 @@ export interface HudSnapshot {
   equippedAccessoryIds: Record<AccessorySlot, string>;
   ownedPrincipalIds: string[];
   equippedPrincipalId: string | null;
+  maxPlayingUnlocked: boolean;
   radioSpeaking: boolean;
   qualifyingTimeLeftMs: number;
   qualifyingBestMs: number | null;

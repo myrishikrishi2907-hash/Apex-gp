@@ -39,6 +39,7 @@ import {
   getPitBayLocalZ,
   getPrincipalById,
   getTyreById,
+  MAX_PLAYING_UNLOCK_COST,
   MIN_CUSTOM_WAYPOINTS,
   PIT_CREW_FEE_PER_STOP,
   PIT_LANE_SPEED_LIMIT,
@@ -225,6 +226,7 @@ export class F1GameEngine {
   private equippedAccessoryIds: Record<AccessorySlot, string> = { ...DEFAULT_EQUIPPED_ACCESSORIES };
   private ownedPrincipalIds: string[] = [];
   private equippedPrincipalId: string | null = null;
+  private maxPlayingUnlocked = false;
   private radioSpeaking = false;
   private qualifyingTimeLeftMs = QUALIFYING_DURATION_MS;
   private qualifyingElapsedMs = 0;
@@ -309,7 +311,12 @@ export class F1GameEngine {
           totalLaps?: number;
           trackMode?: TrackMode;
         };
-        if (parsed.difficulty === 'rookie' || parsed.difficulty === 'pro' || parsed.difficulty === 'legend') {
+        if (
+          parsed.difficulty === 'rookie' ||
+          parsed.difficulty === 'pro' ||
+          parsed.difficulty === 'legend' ||
+          parsed.difficulty === 'max_playing'
+        ) {
           this.difficulty = parsed.difficulty;
         }
         if (parsed.weather && parsed.weather in WEATHER_CONFIGS) {
@@ -347,6 +354,7 @@ export class F1GameEngine {
           equippedAccessoryIds?: Partial<Record<AccessorySlot, string>>;
           ownedPrincipalIds?: string[];
           equippedPrincipalId?: string | null;
+          maxPlayingUnlocked?: boolean;
         };
         if (typeof parsed.cash === 'number' && Number.isFinite(parsed.cash) && parsed.cash >= 0) {
           this.cash = Math.round(parsed.cash);
@@ -416,6 +424,12 @@ export class F1GameEngine {
         ) {
           this.equippedPrincipalId = parsed.equippedPrincipalId;
         }
+        if (parsed.maxPlayingUnlocked === true) {
+          this.maxPlayingUnlocked = true;
+        }
+      }
+      if (this.difficulty === 'max_playing' && !this.maxPlayingUnlocked) {
+        this.difficulty = 'pro';
       }
     } catch {
       // Ignore storage access errors
@@ -963,6 +977,31 @@ export class F1GameEngine {
   }
 
   public setDifficulty(next: Difficulty): void {
+    this.audio.unlock();
+    if (next === 'max_playing' && !this.maxPlayingUnlocked) {
+      if (this.cash < MAX_PLAYING_UNLOCK_COST) {
+        this.triggerRadio(
+          `Need ${formatMoney(MAX_PLAYING_UNLOCK_COST - this.cash)} more to unlock Max Playing (${formatMoney(MAX_PLAYING_UNLOCK_COST)}).`,
+          'red',
+          true
+        );
+        this.emitHud(true);
+        return;
+      }
+      this.cash -= MAX_PLAYING_UNLOCK_COST;
+      this.maxPlayingUnlocked = true;
+      this.difficulty = 'max_playing';
+      this.persistEconomy();
+      this.persistSettings();
+      this.audio.playPurchase();
+      this.triggerRadio(
+        'Max Playing unlocked! Good luck — the competition is brutal.',
+        'red',
+        true
+      );
+      this.emitHud(true);
+      return;
+    }
     this.difficulty = next;
     this.persistSettings();
     this.emitHud(true);
@@ -1094,6 +1133,7 @@ export class F1GameEngine {
           equippedAccessoryIds: this.equippedAccessoryIds,
           ownedPrincipalIds: this.ownedPrincipalIds,
           equippedPrincipalId: this.equippedPrincipalId,
+          maxPlayingUnlocked: this.maxPlayingUnlocked,
         })
       );
     } catch {
@@ -2093,7 +2133,10 @@ export class F1GameEngine {
           if (r.pitLocalZ >= bay.localZ) {
             r.pitLocalZ = bay.localZ;
             r.pitStage = 'service';
-            r.pitTimer = 3.8 + (idx % 3) * 0.45;
+            r.pitTimer =
+              this.difficulty === 'max_playing'
+                ? 1.35 + (idx % 3) * 0.25
+                : 3.8 + (idx % 3) * 0.45;
             r.speed = 0;
           }
         } else if (r.pitStage === 'service') {
@@ -2110,7 +2153,8 @@ export class F1GameEngine {
             r.pitLocalZ = bay.localZ;
           }
         } else if (r.pitStage === 'exit') {
-          const exitSpeed = PIT_LANE_SPEED_LIMIT;
+          const exitSpeed =
+            this.difficulty === 'max_playing' ? PIT_LANE_SPEED_LIMIT * 1.45 : PIT_LANE_SPEED_LIMIT;
           r.pitLocalZ += exitSpeed * dt;
           r.speed = exitSpeed;
           const distFromBay = r.pitLocalZ - bay.localZ;
@@ -2132,7 +2176,10 @@ export class F1GameEngine {
             r.inPit = false;
             r.pitTag.sprite.visible = false;
             r.t = Math.min(0.28, (m.pitLaneEndZ + 6) / curveLen);
-            r.speed = r.baseSpeed * diffCfg.aiSpeedMultiplier * 0.72;
+            r.speed =
+              r.baseSpeed *
+              diffCfg.aiSpeedMultiplier *
+              (this.difficulty === 'max_playing' ? 0.94 : 0.72);
           }
         }
 
@@ -2169,11 +2216,12 @@ export class F1GameEngine {
         r.t > 0.78;
       r.pitCrew.update(dt, crewReady ? 'ready' : 'idle', this.showcaseTime);
 
+      const isMax = this.difficulty === 'max_playing';
       const pacedBase = isQuali
-        ? r.baseSpeed * diffCfg.aiSpeedMultiplier * 0.92 * r.qualiPaceMult
+        ? r.baseSpeed * diffCfg.aiSpeedMultiplier * (isMax ? 1.04 : 0.92) * r.qualiPaceMult
         : r.baseSpeed * diffCfg.aiSpeedMultiplier;
       const targetSpeed = this.phase === 'finished' ? pacedBase * 0.45 : pacedBase;
-      r.speed = THREE.MathUtils.damp(r.speed, targetSpeed, 2.2, dt);
+      r.speed = THREE.MathUtils.damp(r.speed, targetSpeed, isMax ? 4.2 : 2.2, dt);
 
       const prevT = r.t;
       r.t = (r.t + (r.speed * dt) / curveLen) % 1;
@@ -2658,6 +2706,7 @@ export class F1GameEngine {
       equippedAccessoryIds: { ...this.equippedAccessoryIds },
       ownedPrincipalIds: [...this.ownedPrincipalIds],
       equippedPrincipalId: this.equippedPrincipalId,
+      maxPlayingUnlocked: this.maxPlayingUnlocked,
       radioSpeaking: this.radioSpeaking,
       qualifyingTimeLeftMs: this.qualifyingTimeLeftMs,
       qualifyingBestMs: this.qualifyingBestMs,

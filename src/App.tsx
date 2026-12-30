@@ -11,6 +11,7 @@ import {
   CloudFog,
   CloudRain,
   Flame,
+  Lock,
   Map as MapIcon,
   Minus,
   Moon,
@@ -44,6 +45,7 @@ import {
   getPrincipalById,
   getTyreById,
   MAX_LAPS,
+  MAX_PLAYING_UNLOCK_COST,
   MIN_LAPS,
   QUALIFYING_DURATION_MS,
   RIVAL_CONFIGS,
@@ -59,7 +61,7 @@ import {
   type WeatherId,
 } from './game/types';
 
-const DIFFICULTY_LIST: Difficulty[] = ['rookie', 'pro', 'legend'];
+const DIFFICULTY_LIST: Difficulty[] = ['rookie', 'pro', 'legend', 'max_playing'];
 
 function WeatherIcon({ id, className = 'w-3.5 h-3.5' }: { id: WeatherId; className?: string }) {
   switch (id) {
@@ -151,6 +153,7 @@ const INITIAL_HUD: HudSnapshot = {
   retirePromptOpen: false,
   ownedPrincipalIds: [],
   equippedPrincipalId: null,
+  maxPlayingUnlocked: false,
   radioSpeaking: false,
 };
 
@@ -564,6 +567,7 @@ export default function App() {
           equippedAccessoryIds={hud.equippedAccessoryIds}
           ownedPrincipalIds={hud.ownedPrincipalIds}
           equippedPrincipalId={hud.equippedPrincipalId}
+          maxPlayingUnlocked={hud.maxPlayingUnlocked}
           onTeamChange={(t) => engineRef.current?.setTeamConfig(t)}
           onDifficultyChange={(d) => engineRef.current?.setDifficulty(d)}
           onLapsChange={(l) => engineRef.current?.setTotalLaps(l)}
@@ -683,21 +687,37 @@ export default function App() {
                     {DIFFICULTY_CONFIGS[hud.difficulty].description}
                   </span>
                 </div>
-                <div className="grid grid-cols-3 gap-1 p-1 bg-black/50 border border-white/12 rounded-lg">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 bg-black/50 border border-white/12 rounded-lg">
                   {DIFFICULTY_LIST.map((lvl) => {
                     const active = hud.difficulty === lvl;
+                    const locked = lvl === 'max_playing' && !hud.maxPlayingUnlocked;
+                    const canUnlock = hud.cash >= MAX_PLAYING_UNLOCK_COST;
                     return (
                       <button
                         key={lvl}
                         type="button"
                         onClick={() => engineRef.current?.setDifficulty(lvl)}
-                        className={`py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                        className={`flex flex-col items-center justify-center py-1.5 px-1.5 text-[11px] font-semibold rounded-md transition-colors cursor-pointer ${
                           active
-                            ? 'bg-[#e10600] text-white'
+                            ? lvl === 'max_playing'
+                              ? 'bg-gradient-to-r from-[#e10600] to-amber-500 text-white shadow'
+                              : 'bg-[#e10600] text-white'
+                            : locked
+                            ? canUnlock
+                              ? 'bg-amber-400/18 text-amber-300 border border-amber-400/45 hover:bg-amber-400/28'
+                              : 'bg-black/35 text-slate-500 hover:bg-white/6'
                             : 'text-slate-400 hover:text-white hover:bg-white/8'
                         }`}
                       >
-                        {DIFFICULTY_CONFIGS[lvl].label}
+                        <span className="flex items-center gap-1 whitespace-nowrap">
+                          {locked && <Lock className="w-3 h-3 shrink-0" />}
+                          {DIFFICULTY_CONFIGS[lvl].label}
+                        </span>
+                        {locked && (
+                          <span className="font-mono-num text-[9px] leading-none mt-0.5 opacity-90">
+                            {formatMoney(MAX_PLAYING_UNLOCK_COST)}
+                          </span>
+                        )}
                       </button>
                     );
                   })}

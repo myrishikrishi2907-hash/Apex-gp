@@ -12,7 +12,7 @@ export type GamePhase =
 
 export type TrackMode = 'normal' | 'custom';
 
-export type Difficulty = 'rookie' | 'pro' | 'legend' | 'max_playing';
+export type Difficulty = 'rookie' | 'pro' | 'legend' | 'max_playing' | 'mad_max';
 
 export type PodiumSequence = 'none' | 'driver_exit' | 'podium';
 export type PodiumExitStage = 'climbing' | 'standing' | 'walking';
@@ -284,6 +284,7 @@ export interface DifficultyConfig {
 }
 
 export const MAX_PLAYING_UNLOCK_COST = 40000;
+export const MAD_MAX_UNLOCK_COST = 80000;
 
 export const DIFFICULTY_CONFIGS: Record<Difficulty, DifficultyConfig> = {
   rookie: {
@@ -321,6 +322,15 @@ export const DIFFICULTY_CONFIGS: Record<Difficulty, DifficultyConfig> = {
     tyreWearRate: 3.35,
     pitDuration: 4.1,
     gripPenalty: 0.44,
+  },
+  mad_max: {
+    id: 'mad_max',
+    label: 'Mad Max',
+    description: 'Faster-than-you rivals constantly dive & overtake · 3.8x cash',
+    aiSpeedMultiplier: 1.92,
+    tyreWearRate: 4.35,
+    pitDuration: 4.9,
+    gripPenalty: 0.36,
   },
 };
 
@@ -1266,7 +1276,9 @@ export function calculateRacePayout(
   const baseReward = posTable[Math.min(posTable.length - 1, Math.max(0, position - 1))];
   const winBonus = position === 1 ? 15000 : position === 2 ? 5000 : position === 3 ? 2000 : 0;
   const diffMult =
-    difficulty === 'max_playing'
+    difficulty === 'mad_max'
+      ? 3.8
+      : difficulty === 'max_playing'
       ? 2.6
       : difficulty === 'legend'
       ? 1.85
@@ -1342,6 +1354,8 @@ export interface HudSnapshot {
   ownedPrincipalIds: string[];
   equippedPrincipalId: string | null;
   maxPlayingUnlocked: boolean;
+  madMaxUnlocked: boolean;
+  racePaused: boolean;
   radioSpeaking: boolean;
   qualifyingTimeLeftMs: number;
   qualifyingBestMs: number | null;

@@ -9,6 +9,7 @@ import {
   formatMoney,
   getCombinedCarStats,
   LIVERY_PRESETS,
+  MAD_MAX_UNLOCK_COST,
   MAX_LAPS,
   MAX_PLAYING_UNLOCK_COST,
   MIN_LAPS,
@@ -46,6 +47,7 @@ interface GaragePanelProps {
   ownedPrincipalIds: string[];
   equippedPrincipalId: string | null;
   maxPlayingUnlocked: boolean;
+  madMaxUnlocked: boolean;
   initialTab?: GarageTab;
   onTeamChange: (team: TeamConfig) => void;
   onDifficultyChange: (difficulty: Difficulty) => void;
@@ -59,7 +61,7 @@ interface GaragePanelProps {
   onStartRace: () => void;
 }
 
-const DIFFICULTY_LIST: Difficulty[] = ['rookie', 'pro', 'legend', 'max_playing'];
+const DIFFICULTY_LIST: Difficulty[] = ['rookie', 'pro', 'legend', 'max_playing', 'mad_max'];
 
 function StatBar({ label, value }: { label: string; value: number }) {
   return (
@@ -91,6 +93,7 @@ export function GaragePanel({
   ownedPrincipalIds,
   equippedPrincipalId,
   maxPlayingUnlocked,
+  madMaxUnlocked,
   initialTab = 'cars',
   onTeamChange,
   onDifficultyChange,
@@ -663,21 +666,31 @@ export function GaragePanel({
               <div className="grid grid-cols-2 gap-1 p-1 bg-black/45 border border-white/10 rounded-lg">
                 {DIFFICULTY_LIST.map((lvl) => {
                   const active = difficulty === lvl;
-                  const locked = lvl === 'max_playing' && !maxPlayingUnlocked;
-                  const canUnlock = cash >= MAX_PLAYING_UNLOCK_COST;
+                  const isMaxPlay = lvl === 'max_playing';
+                  const isMadMax = lvl === 'mad_max';
+                  const cost = isMadMax ? MAD_MAX_UNLOCK_COST : MAX_PLAYING_UNLOCK_COST;
+                  const locked =
+                    (isMaxPlay && !maxPlayingUnlocked) || (isMadMax && !madMaxUnlocked);
+                  const canUnlock = cash >= cost;
                   return (
                     <button
                       key={lvl}
                       type="button"
                       onClick={() => onDifficultyChange(lvl)}
                       className={`flex items-center justify-center gap-1 py-1.5 px-2 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                        isMadMax ? 'col-span-2' : ''
+                      } ${
                         active
-                          ? lvl === 'max_playing'
+                          ? isMadMax
+                            ? 'bg-gradient-to-r from-red-700 via-rose-600 to-amber-500 text-white shadow'
+                            : isMaxPlay
                             ? 'bg-gradient-to-r from-[#e10600] to-amber-500 text-white'
                             : 'bg-[#e10600] text-white'
                           : locked
                           ? canUnlock
-                            ? 'bg-amber-400/18 text-amber-300 border border-amber-400/45 hover:bg-amber-400/28'
+                            ? isMadMax
+                              ? 'bg-rose-500/20 text-rose-200 border border-rose-400/50 hover:bg-rose-500/30'
+                              : 'bg-amber-400/18 text-amber-300 border border-amber-400/45 hover:bg-amber-400/28'
                             : 'bg-black/30 text-slate-500 hover:bg-white/6'
                           : 'text-slate-400 hover:text-white hover:bg-white/8'
                       }`}
@@ -686,7 +699,7 @@ export function GaragePanel({
                       <span>{DIFFICULTY_CONFIGS[lvl].label}</span>
                       {locked && (
                         <span className="font-mono-num text-[10px] opacity-90">
-                          {formatMoney(MAX_PLAYING_UNLOCK_COST)}
+                          {formatMoney(cost)}
                         </span>
                       )}
                     </button>

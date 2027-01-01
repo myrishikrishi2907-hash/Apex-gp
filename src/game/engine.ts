@@ -39,6 +39,7 @@ import {
   getPitBayLocalZ,
   getPrincipalById,
   getTyreById,
+  MAD_MAX_UNLOCK_COST,
   MAX_PLAYING_UNLOCK_COST,
   MIN_CUSTOM_WAYPOINTS,
   PIT_CREW_FEE_PER_STOP,
@@ -227,6 +228,9 @@ export class F1GameEngine {
   private ownedPrincipalIds: string[] = [];
   private equippedPrincipalId: string | null = null;
   private maxPlayingUnlocked = false;
+  private madMaxUnlocked = false;
+  private racePaused = false;
+  private pausedAtMs = 0;
   private radioSpeaking = false;
   private qualifyingTimeLeftMs = QUALIFYING_DURATION_MS;
   private qualifyingElapsedMs = 0;
@@ -315,7 +319,8 @@ export class F1GameEngine {
           parsed.difficulty === 'rookie' ||
           parsed.difficulty === 'pro' ||
           parsed.difficulty === 'legend' ||
-          parsed.difficulty === 'max_playing'
+          parsed.difficulty === 'max_playing' ||
+          parsed.difficulty === 'mad_max'
         ) {
           this.difficulty = parsed.difficulty;
         }
@@ -355,6 +360,7 @@ export class F1GameEngine {
           ownedPrincipalIds?: string[];
           equippedPrincipalId?: string | null;
           maxPlayingUnlocked?: boolean;
+          madMaxUnlocked?: boolean;
         };
         if (typeof parsed.cash === 'number' && Number.isFinite(parsed.cash) && parsed.cash >= 0) {
           this.cash = Math.round(parsed.cash);
@@ -427,8 +433,13 @@ export class F1GameEngine {
         if (parsed.maxPlayingUnlocked === true) {
           this.maxPlayingUnlocked = true;
         }
+        if (parsed.madMaxUnlocked === true) {
+          this.madMaxUnlocked = true;
+        }
       }
-      if (this.difficulty === 'max_playing' && !this.maxPlayingUnlocked) {
+      if (this.difficulty === 'mad_max' && !this.madMaxUnlocked) {
+        this.difficulty = this.maxPlayingUnlocked ? 'max_playing' : 'pro';
+      } else if (this.difficulty === 'max_playing' && !this.maxPlayingUnlocked) {
         this.difficulty = 'pro';
       }
     } catch {
@@ -629,6 +640,16 @@ export class F1GameEngine {
       return;
     }
 
+    if ((k === 'p' || k === 'escape') && !e.repeat) {
+      if (this.phase === 'racing' || this.phase === 'qualifying' || this.phase === 'lights') {
+        this.togglePause();
+        return;
+      }
+    }
+    if (this.racePaused) {
+      return;
+    }
+
     if (k === 'e' && !e.repeat) {
       this.toggleDrs();
     } else if (k === 'c' && !e.repeat) {
@@ -669,6 +690,8 @@ export class F1GameEngine {
     this.lastPayout = null;
     this.pitStopMenuOpen = false;
     this.retirePromptOpen = false;
+    this.racePaused = false;
+    this.pausedAtMs = 0;
     this.idleTimer = 0;
     this.idleAnchorX = this.px;
     this.idleAnchorZ = this.pz;
@@ -915,6 +938,37 @@ export class F1GameEngine {
     this.emitHud(true);
   }
 
+  public togglePause(): void {
+    this.audio.unlock();
+    if (
+      this.retirePromptOpen ||
+      (this.phase !== 'racing' && this.phase !== 'qualifying' && this.phase !== 'lights')
+    ) {
+      return;
+    }
+
+    if (!this.racePaused) {
+      this.racePaused = true;
+      this.pausedAtMs = performance.now();
+      this.keys.clear();
+      this.touchControls = { throttle: false, brake: false, left: false, right: false, handbrake: false };
+      this.handbrakeActive = false;
+      this.triggerRadio('Race paused. Click Resume to continue.', 'gold', false, false);
+    } else {
+      this.racePaused = false;
+      if (this.pausedAtMs > 0) {
+        const pausedDuration = performance.now() - this.pausedAtMs;
+        this.lapStartMs += pausedDuration;
+        this.pausedAtMs = 0;
+      }
+      this.idleTimer = 0;
+      this.idleAnchorX = this.px;
+      this.idleAnchorZ = this.pz;
+      this.triggerRadio('Race resumed — go, go, go!', 'green', true, false);
+    }
+    this.emitHud(true);
+  }
+
   public openGarage(): void {
     if (this.phase === 'garage') return;
     this.prevPhaseBeforeGarage =
@@ -978,6 +1032,30 @@ export class F1GameEngine {
 
   public setDifficulty(next: Difficulty): void {
     this.audio.unlock();
+    if (next === 'mad_max' && !this.madMaxUnlocked) {
+      if (this.cash < MAD_MAX_UNLOCK_COST) {
+        this.triggerRadio(
+          `Need ${formatMoney(MAD_MAX_UNLOCK_COST - this.cash)} more to unlock Mad Max (${formatMoney(MAD_MAX_UNLOCK_COST)}).`,
+          'red',
+          true
+        );
+        this.emitHud(true);
+        return;
+      }
+      this.cash -= MAD_MAX_UNLOCK_COST;
+      this.madMaxUnlocked = true;
+      this.difficulty = 'mad_max';
+      this.persistEconomy();
+      this.persistSettings();
+      this.audio.playPurchase();
+      this.triggerRadio(
+        'Mad Max unlocked! Rivals are faster and will hunt you down relentlessly.',
+        'red',
+        true
+      );
+      this.emitHud(true);
+      return;
+    }
     if (next === 'max_playing' && !this.maxPlayingUnlocked) {
       if (this.cash < MAX_PLAYING_UNLOCK_COST) {
         this.triggerRadio(
@@ -1134,6 +1212,7 @@ export class F1GameEngine {
           ownedPrincipalIds: this.ownedPrincipalIds,
           equippedPrincipalId: this.equippedPrincipalId,
           maxPlayingUnlocked: this.maxPlayingUnlocked,
+          madMaxUnlocked: this.madMaxUnlocked,
         })
       );
     } catch {
@@ -1517,6 +1596,8 @@ export class F1GameEngine {
     this.idleAnchorZ = this.pz;
     this.retirePromptOpen = false;
     this.retirePausedAtMs = 0;
+    this.racePaused = false;
+    this.pausedAtMs = 0;
     if (!this.pitFeePending) {
       this.pitFeeStops = 0;
       this.pitFeeAmount = 0;
@@ -1664,6 +1745,13 @@ export class F1GameEngine {
       // Race stopped while asking if the stationary player wants to retire
       this.showcaseTime += dt;
       this.audio.updateEngine(0, false, false, true, false, stats.engine.pitchMult, stats.engine.filterBoost, stats.engine.wave);
+      this.audio.updateSkid(false, 0);
+      return;
+    }
+
+    if (this.racePaused) {
+      // Race manually paused by player
+      this.audio.updateEngine(0, false, false, false, false, stats.engine.pitchMult, stats.engine.filterBoost, stats.engine.wave);
       this.audio.updateSkid(false, 0);
       return;
     }
@@ -2134,7 +2222,9 @@ export class F1GameEngine {
             r.pitLocalZ = bay.localZ;
             r.pitStage = 'service';
             r.pitTimer =
-              this.difficulty === 'max_playing'
+              this.difficulty === 'mad_max'
+                ? 0.95 + (idx % 3) * 0.2
+                : this.difficulty === 'max_playing'
                 ? 1.35 + (idx % 3) * 0.25
                 : 3.8 + (idx % 3) * 0.45;
             r.speed = 0;
@@ -2154,7 +2244,11 @@ export class F1GameEngine {
           }
         } else if (r.pitStage === 'exit') {
           const exitSpeed =
-            this.difficulty === 'max_playing' ? PIT_LANE_SPEED_LIMIT * 1.45 : PIT_LANE_SPEED_LIMIT;
+            this.difficulty === 'mad_max'
+              ? PIT_LANE_SPEED_LIMIT * 1.75
+              : this.difficulty === 'max_playing'
+              ? PIT_LANE_SPEED_LIMIT * 1.45
+              : PIT_LANE_SPEED_LIMIT;
           r.pitLocalZ += exitSpeed * dt;
           r.speed = exitSpeed;
           const distFromBay = r.pitLocalZ - bay.localZ;
@@ -2179,7 +2273,11 @@ export class F1GameEngine {
             r.speed =
               r.baseSpeed *
               diffCfg.aiSpeedMultiplier *
-              (this.difficulty === 'max_playing' ? 0.94 : 0.72);
+              (this.difficulty === 'mad_max'
+                ? 1.04
+                : this.difficulty === 'max_playing'
+                ? 0.94
+                : 0.72);
           }
         }
 
@@ -2216,12 +2314,35 @@ export class F1GameEngine {
         r.t > 0.78;
       r.pitCrew.update(dt, crewReady ? 'ready' : 'idle', this.showcaseTime);
 
+      const isMadMax = this.difficulty === 'mad_max';
       const isMax = this.difficulty === 'max_playing';
-      const pacedBase = isQuali
-        ? r.baseSpeed * diffCfg.aiSpeedMultiplier * (isMax ? 1.04 : 0.92) * r.qualiPaceMult
+      const playerMaxPossibleSpd = stats.topSpeed + stats.drsBonus;
+      // Forward delta along closed loop from rival -> player (0..0.5 means player is ahead of rival)
+      let deltaToPlayer = this.pSplineT - r.t;
+      if (deltaToPlayer > 0.5) deltaToPlayer -= 1;
+      if (deltaToPlayer < -0.5) deltaToPlayer += 1;
+
+      let pacedBase = isQuali
+        ? r.baseSpeed * diffCfg.aiSpeedMultiplier * (isMadMax ? 1.14 : isMax ? 1.04 : 0.92) * r.qualiPaceMult
         : r.baseSpeed * diffCfg.aiSpeedMultiplier;
+
+      if (isMadMax) {
+        // Every rival is tuned faster than the player's car and surges hard to overtake
+        const madMinSpeed = playerMaxPossibleSpd * (1.14 + (9 - idx) * 0.018);
+        pacedBase = Math.max(pacedBase, madMinSpeed);
+        if (!isQuali && !r.finished && !this.inPit) {
+          if (deltaToPlayer > -0.015 && deltaToPlayer < 0.2) {
+            // Slingshot overtake surge whenever closing on or hunting down the player
+            pacedBase *= 1.16;
+          } else if (deltaToPlayer < -0.015 && deltaToPlayer > -0.08) {
+            // Hard acceleration defending the lead right in front of the player
+            pacedBase *= 1.08;
+          }
+        }
+      }
+
       const targetSpeed = this.phase === 'finished' ? pacedBase * 0.45 : pacedBase;
-      r.speed = THREE.MathUtils.damp(r.speed, targetSpeed, isMax ? 4.2 : 2.2, dt);
+      r.speed = THREE.MathUtils.damp(r.speed, targetSpeed, isMadMax ? 6.5 : isMax ? 4.2 : 2.2, dt);
 
       const prevT = r.t;
       r.t = (r.t + (r.speed * dt) / curveLen) % 1;
@@ -2288,14 +2409,36 @@ export class F1GameEngine {
       const tangent = this.circuit.curve.getTangentAt(r.t).normalize();
       const nx = -tangent.z;
       const nz = tangent.x;
-      const tx = pt.x + nx * r.laneOffset;
-      const tz = pt.z + nz * r.laneOffset;
+
+      let dynamicLaneOffset = r.laneOffset;
+      if (isMadMax && isActiveDrive && !this.inPit) {
+        const playerLat = (this.px - pt.x) * nx + (this.pz - pt.z) * nz;
+        if (deltaToPlayer > -0.025 && deltaToPlayer < 0.11) {
+          // Pull out sharply to the open side to dive past the player
+          const passSide = playerLat >= 0 ? -1 : 1;
+          dynamicLaneOffset = THREE.MathUtils.clamp(
+            playerLat + passSide * 4.8,
+            -ROAD_HALF_WIDTH + 3.2,
+            ROAD_HALF_WIDTH - 3.2
+          );
+        } else if (deltaToPlayer <= -0.025 && deltaToPlayer > -0.075) {
+          // Defend the line hard right ahead of the player
+          dynamicLaneOffset = THREE.MathUtils.clamp(
+            THREE.MathUtils.lerp(r.laneOffset, playerLat, 0.55),
+            -ROAD_HALF_WIDTH + 3.2,
+            ROAD_HALF_WIDTH - 3.2
+          );
+        }
+      }
+
+      const tx = pt.x + nx * dynamicLaneOffset;
+      const tz = pt.z + nz * dynamicLaneOffset;
 
       const targetAng = Math.atan2(tangent.x, tangent.z);
       const diff = wrapAngle(targetAng - r.angle);
-      r.angle += diff * Math.min(1, dt * 6.5);
-      r.x = THREE.MathUtils.damp(r.x, tx, 5, dt);
-      r.z = THREE.MathUtils.damp(r.z, tz, 5, dt);
+      r.angle += diff * Math.min(1, dt * (isMadMax ? 9.5 : 6.5));
+      r.x = THREE.MathUtils.damp(r.x, tx, isMadMax ? 7.8 : 5, dt);
+      r.z = THREE.MathUtils.damp(r.z, tz, isMadMax ? 7.8 : 5, dt);
 
       // Player-to-rival collision — ONLY penalize if the USER drives into the rival (never when rival hits user!)
       const dx = this.px - r.x;
@@ -2707,6 +2850,8 @@ export class F1GameEngine {
       ownedPrincipalIds: [...this.ownedPrincipalIds],
       equippedPrincipalId: this.equippedPrincipalId,
       maxPlayingUnlocked: this.maxPlayingUnlocked,
+      madMaxUnlocked: this.madMaxUnlocked,
+      racePaused: this.racePaused,
       radioSpeaking: this.radioSpeaking,
       qualifyingTimeLeftMs: this.qualifyingTimeLeftMs,
       qualifyingBestMs: this.qualifyingBestMs,

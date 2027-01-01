@@ -15,6 +15,7 @@ import {
   Map as MapIcon,
   Minus,
   Moon,
+  Pause,
   Pencil,
   Play,
   Plus,
@@ -44,6 +45,7 @@ import {
   getCarById,
   getPrincipalById,
   getTyreById,
+  MAD_MAX_UNLOCK_COST,
   MAX_LAPS,
   MAX_PLAYING_UNLOCK_COST,
   MIN_LAPS,
@@ -61,7 +63,7 @@ import {
   type WeatherId,
 } from './game/types';
 
-const DIFFICULTY_LIST: Difficulty[] = ['rookie', 'pro', 'legend', 'max_playing'];
+const DIFFICULTY_LIST: Difficulty[] = ['rookie', 'pro', 'legend', 'max_playing', 'mad_max'];
 
 function WeatherIcon({ id, className = 'w-3.5 h-3.5' }: { id: WeatherId; className?: string }) {
   switch (id) {
@@ -154,6 +156,8 @@ const INITIAL_HUD: HudSnapshot = {
   ownedPrincipalIds: [],
   equippedPrincipalId: null,
   maxPlayingUnlocked: false,
+  madMaxUnlocked: false,
+  racePaused: false,
   radioSpeaking: false,
 };
 
@@ -447,6 +451,30 @@ export default function App() {
               </div>
             )}
           </div>
+
+          {(hud.phase === 'racing' || hud.phase === 'qualifying' || hud.phase === 'lights') && (
+            <button
+              type="button"
+              onClick={() => engineRef.current?.togglePause()}
+              className={`pointer-events-auto mt-2 w-full flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border shadow-lg transition-colors cursor-pointer ${
+                hud.racePaused
+                  ? 'bg-emerald-400 hover:bg-emerald-300 text-slate-950 border-emerald-300'
+                  : 'bg-[#0b0e13]/88 hover:bg-white/15 text-white border-white/15'
+              }`}
+            >
+              {hud.racePaused ? (
+                <>
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  Resume Race [P]
+                </>
+              ) : (
+                <>
+                  <Pause className="w-3.5 h-3.5" />
+                  Pause [P]
+                </>
+              )}
+            </button>
+          )}
         </div>
       )}
 
@@ -568,6 +596,7 @@ export default function App() {
           ownedPrincipalIds={hud.ownedPrincipalIds}
           equippedPrincipalId={hud.equippedPrincipalId}
           maxPlayingUnlocked={hud.maxPlayingUnlocked}
+          madMaxUnlocked={hud.madMaxUnlocked}
           onTeamChange={(t) => engineRef.current?.setTeamConfig(t)}
           onDifficultyChange={(d) => engineRef.current?.setDifficulty(d)}
           onLapsChange={(l) => engineRef.current?.setTotalLaps(l)}
@@ -687,24 +716,36 @@ export default function App() {
                     {DIFFICULTY_CONFIGS[hud.difficulty].description}
                   </span>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 bg-black/50 border border-white/12 rounded-lg">
+                <div className="grid grid-cols-2 sm:grid-cols-6 gap-1 p-1 bg-black/50 border border-white/12 rounded-lg">
                   {DIFFICULTY_LIST.map((lvl) => {
                     const active = hud.difficulty === lvl;
-                    const locked = lvl === 'max_playing' && !hud.maxPlayingUnlocked;
-                    const canUnlock = hud.cash >= MAX_PLAYING_UNLOCK_COST;
+                    const isMaxPlay = lvl === 'max_playing';
+                    const isMadMax = lvl === 'mad_max';
+                    const cost = isMadMax ? MAD_MAX_UNLOCK_COST : MAX_PLAYING_UNLOCK_COST;
+                    const locked =
+                      (isMaxPlay && !hud.maxPlayingUnlocked) || (isMadMax && !hud.madMaxUnlocked);
+                    const canUnlock = hud.cash >= cost;
+                    const spanClass =
+                      isMaxPlay || isMadMax ? 'sm:col-span-3' : 'sm:col-span-2';
                     return (
                       <button
                         key={lvl}
                         type="button"
                         onClick={() => engineRef.current?.setDifficulty(lvl)}
-                        className={`flex flex-col items-center justify-center py-1.5 px-1.5 text-[11px] font-semibold rounded-md transition-colors cursor-pointer ${
+                        className={`flex flex-col items-center justify-center py-1.5 px-2 text-[11px] font-semibold rounded-md transition-colors cursor-pointer ${
+                          isMadMax ? 'col-span-2' : ''
+                        } ${spanClass} ${
                           active
-                            ? lvl === 'max_playing'
+                            ? isMadMax
+                              ? 'bg-gradient-to-r from-red-700 via-rose-600 to-amber-500 text-white shadow'
+                              : isMaxPlay
                               ? 'bg-gradient-to-r from-[#e10600] to-amber-500 text-white shadow'
                               : 'bg-[#e10600] text-white'
                             : locked
                             ? canUnlock
-                              ? 'bg-amber-400/18 text-amber-300 border border-amber-400/45 hover:bg-amber-400/28'
+                              ? isMadMax
+                                ? 'bg-rose-500/20 text-rose-200 border border-rose-400/50 hover:bg-rose-500/30'
+                                : 'bg-amber-400/18 text-amber-300 border border-amber-400/45 hover:bg-amber-400/28'
                               : 'bg-black/35 text-slate-500 hover:bg-white/6'
                             : 'text-slate-400 hover:text-white hover:bg-white/8'
                         }`}
@@ -715,7 +756,7 @@ export default function App() {
                         </span>
                         {locked && (
                           <span className="font-mono-num text-[9px] leading-none mt-0.5 opacity-90">
-                            {formatMoney(MAX_PLAYING_UNLOCK_COST)}
+                            {formatMoney(cost)}
                           </span>
                         )}
                       </button>
@@ -951,6 +992,50 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* Manual Race Pause Overlay */}
+      {!webglError &&
+        hud.racePaused &&
+        !hud.retirePromptOpen &&
+        (hud.phase === 'racing' || hud.phase === 'qualifying' || hud.phase === 'lights') && (
+          <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/50 p-4">
+            <div className="w-full max-w-xs bg-[#0e1118]/96 border border-amber-400/45 rounded-2xl p-6 shadow-2xl text-center">
+              <div className="font-mono-num text-[11px] font-semibold uppercase tracking-wider text-amber-300 mb-1">
+                {hud.phase === 'qualifying' ? 'Qualifying Paused' : 'Race Paused'}
+              </div>
+              <h2 className="font-display text-2xl font-extrabold text-white mb-2">
+                Paused
+              </h2>
+              <p className="text-xs text-slate-400 mb-5">
+                Lap {hud.lap}/{hud.totalLaps} · P{hud.phase === 'qualifying' ? hud.qualiPosition : hud.position}/{hud.totalCars} · {DIFFICULTY_CONFIGS[hud.difficulty].label}
+              </p>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.togglePause()}
+                className="w-full flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-bold text-slate-950 bg-emerald-400 hover:bg-emerald-300 rounded-lg transition-colors cursor-pointer mb-2"
+              >
+                <Play className="w-4 h-4 fill-current" />
+                Resume Race
+              </button>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.startRace()}
+                  className="px-3 py-2 text-xs font-medium text-slate-200 bg-white/10 hover:bg-white/16 rounded-lg transition-colors cursor-pointer"
+                >
+                  Restart
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.openGarage()}
+                  className="px-3 py-2 text-xs font-medium text-slate-200 bg-white/10 hover:bg-white/16 rounded-lg transition-colors cursor-pointer"
+                >
+                  Shop
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
       {/* 40-Second Inactivity Retire Prompt Modal */}
       {!webglError && hud.retirePromptOpen && (hud.phase === 'racing' || hud.phase === 'qualifying') && (
@@ -1390,6 +1475,20 @@ export default function App() {
             >
               {hud.muted ? <VolumeX className="w-3.5 h-3.5 text-slate-400" /> : <Volume2 className="w-3.5 h-3.5" />}
               {hud.muted ? 'Muted' : 'Audio'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => engineRef.current?.togglePause()}
+              disabled={hud.phase !== 'racing' && hud.phase !== 'qualifying' && hud.phase !== 'lights'}
+              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                hud.racePaused
+                  ? 'bg-emerald-400 text-slate-950 font-semibold'
+                  : 'text-slate-200 bg-white/8 hover:bg-white/14'
+              }`}
+            >
+              {hud.racePaused ? <Play className="w-3.5 h-3.5 fill-current" /> : <Pause className="w-3.5 h-3.5" />}
+              {hud.racePaused ? 'Resume' : 'Pause'}
             </button>
 
             <button

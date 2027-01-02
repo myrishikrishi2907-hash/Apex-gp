@@ -8,9 +8,9 @@ import {
   ENGINE_CATALOG,
   formatMoney,
   getCombinedCarStats,
+  getMaxLapsForDifficulty,
   LIVERY_PRESETS,
   MAD_MAX_UNLOCK_COST,
-  MAX_LAPS,
   MAX_PLAYING_UNLOCK_COST,
   MIN_LAPS,
   PLAYER_CONFIG,
@@ -108,6 +108,7 @@ export function GaragePanel({
 }: GaragePanelProps) {
   const [tab, setTab] = useState<GarageTab>(initialTab);
   const diffInfo = DIFFICULTY_CONFIGS[difficulty];
+  const maxLaps = getMaxLapsForDifficulty(difficulty);
   const combined = getCombinedCarStats(
     equippedCarId,
     equippedEngineId,
@@ -298,7 +299,14 @@ export function GaragePanel({
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="text-xs font-bold text-white">{eng.name}</div>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-xs font-bold text-white">{eng.name}</span>
+                        {eng.madMaxCapable && (
+                          <span className="text-[9px] font-mono-num font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-rose-500/25 text-rose-200 border border-rose-400/50">
+                            Mad Max Ready
+                          </span>
+                        )}
+                      </div>
                       <div className="text-[11px] text-slate-400 mt-0.5">{eng.note}</div>
                       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 mt-2 text-[10px] font-mono-num text-emerald-300">
                         <span>+{Math.round(eng.speedBonus * PLAYER_CONFIG.speedToKmh)} km/h</span>
@@ -711,10 +719,15 @@ export function GaragePanel({
               </p>
             </div>
 
-            {/* Race Distance: 1 to 10 Laps */}
+            {/* Race Distance: 1 to 10 (up to 25 on Mad Max) */}
             <div>
               <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-medium text-slate-300">Race Laps</span>
+                <span className="text-xs font-medium text-slate-300">
+                  Race Laps{' '}
+                  {difficulty === 'mad_max' && (
+                    <span className="text-[10px] text-rose-300 font-mono-num">(up to 25)</span>
+                  )}
+                </span>
                 <span className="font-mono-num text-sm font-bold text-white">
                   {totalLaps} {totalLaps === 1 ? 'Lap' : 'Laps'}
                 </span>
@@ -732,7 +745,7 @@ export function GaragePanel({
                 <input
                   type="range"
                   min={MIN_LAPS}
-                  max={MAX_LAPS}
+                  max={maxLaps}
                   step={1}
                   value={totalLaps}
                   onChange={(e) => onLapsChange(Number(e.target.value))}
@@ -742,7 +755,7 @@ export function GaragePanel({
                 <button
                   type="button"
                   onClick={() => onLapsChange(totalLaps + 1)}
-                  disabled={totalLaps >= MAX_LAPS}
+                  disabled={totalLaps >= maxLaps}
                   aria-label="Increase laps"
                   className="p-1.5 bg-white/8 hover:bg-white/16 disabled:opacity-35 rounded-lg text-white cursor-pointer"
                 >

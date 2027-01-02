@@ -370,10 +370,15 @@ export const ACCENT_PRESETS = [
 
 export const MIN_LAPS = 1;
 export const MAX_LAPS = 10;
+export const MAX_LAPS_MAD_MAX = 25;
 export const DEFAULT_LAPS = 3;
 
-export function clampLaps(laps: number): number {
-  return Math.max(MIN_LAPS, Math.min(MAX_LAPS, Math.round(laps)));
+export function getMaxLapsForDifficulty(difficulty: Difficulty): number {
+  return difficulty === 'mad_max' ? MAX_LAPS_MAD_MAX : MAX_LAPS;
+}
+
+export function clampLaps(laps: number, maxLaps = MAX_LAPS): number {
+  return Math.max(MIN_LAPS, Math.min(maxLaps, Math.round(laps)));
 }
 
 export interface MinimapCar {
@@ -503,6 +508,7 @@ export interface EngineSpec {
   pitchMult: number;
   filterBoost: number;
   wave: 'sawtooth' | 'triangle' | 'square';
+  madMaxCapable?: boolean;
 }
 
 export const ENGINE_CATALOG: EngineSpec[] = [
@@ -697,6 +703,19 @@ export const ENGINE_CATALOG: EngineSpec[] = [
     pitchMult: 2.15,
     filterBoost: 1800,
     wave: 'square',
+  },
+  {
+    id: 'eng-17',
+    name: 'Mad Max Warp V24',
+    note: 'Built for Mad Max — true overtaking pace & huge DRS surge',
+    price: 850000,
+    speedBonus: 68,
+    accelMult: 2.45,
+    drsBonusAdd: 30,
+    pitchMult: 2.35,
+    filterBoost: 2100,
+    wave: 'sawtooth',
+    madMaxCapable: true,
   },
 ];
 

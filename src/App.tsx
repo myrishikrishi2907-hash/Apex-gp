@@ -43,10 +43,10 @@ import {
   ENGINE_CATALOG,
   formatMoney,
   getCarById,
+  getMaxLapsForDifficulty,
   getPrincipalById,
   getTyreById,
   MAD_MAX_UNLOCK_COST,
-  MAX_LAPS,
   MAX_PLAYING_UNLOCK_COST,
   MIN_LAPS,
   QUALIFYING_DURATION_MS,
@@ -797,45 +797,57 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Number of Laps (1 to 10) */}
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <span className="text-[11px] font-medium text-slate-300">Race Laps</span>
-                  <span className="font-mono-num text-xs font-bold text-white">
-                    {hud.totalLaps} {hud.totalLaps === 1 ? 'Lap' : 'Laps'}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => engineRef.current?.setTotalLaps(hud.totalLaps - 1)}
-                    disabled={hud.totalLaps <= MIN_LAPS}
-                    aria-label="Decrease laps"
-                    className="p-1.5 bg-white/8 hover:bg-white/16 disabled:opacity-35 rounded-lg text-white cursor-pointer"
-                  >
-                    <Minus className="w-3.5 h-3.5" />
-                  </button>
-                  <input
-                    type="range"
-                    min={MIN_LAPS}
-                    max={MAX_LAPS}
-                    step={1}
-                    value={hud.totalLaps}
-                    onChange={(e) => engineRef.current?.setTotalLaps(Number(e.target.value))}
-                    className="flex-1 accent-[#e10600] cursor-pointer"
-                    aria-label="Race laps"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => engineRef.current?.setTotalLaps(hud.totalLaps + 1)}
-                    disabled={hud.totalLaps >= MAX_LAPS}
-                    aria-label="Increase laps"
-                    className="p-1.5 bg-white/8 hover:bg-white/16 disabled:opacity-35 rounded-lg text-white cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
+              {/* Number of Laps (1 to 10, or up to 25 on Mad Max) */}
+              {(() => {
+                const maxLapsForMode = getMaxLapsForDifficulty(hud.difficulty);
+                return (
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-[11px] font-medium text-slate-300">
+                        Race Laps{' '}
+                        {hud.difficulty === 'mad_max' && (
+                          <span className="text-[10px] text-rose-300 font-mono-num">
+                            (up to 25)
+                          </span>
+                        )}
+                      </span>
+                      <span className="font-mono-num text-xs font-bold text-white">
+                        {hud.totalLaps} {hud.totalLaps === 1 ? 'Lap' : 'Laps'}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => engineRef.current?.setTotalLaps(hud.totalLaps - 1)}
+                        disabled={hud.totalLaps <= MIN_LAPS}
+                        aria-label="Decrease laps"
+                        className="p-1.5 bg-white/8 hover:bg-white/16 disabled:opacity-35 rounded-lg text-white cursor-pointer"
+                      >
+                        <Minus className="w-3.5 h-3.5" />
+                      </button>
+                      <input
+                        type="range"
+                        min={MIN_LAPS}
+                        max={maxLapsForMode}
+                        step={1}
+                        value={hud.totalLaps}
+                        onChange={(e) => engineRef.current?.setTotalLaps(Number(e.target.value))}
+                        className="flex-1 accent-[#e10600] cursor-pointer"
+                        aria-label="Race laps"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => engineRef.current?.setTotalLaps(hud.totalLaps + 1)}
+                        disabled={hud.totalLaps >= maxLapsForMode}
+                        aria-label="Increase laps"
+                        className="p-1.5 bg-white/8 hover:bg-white/16 disabled:opacity-35 rounded-lg text-white cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
 
             <div className="flex items-center gap-2.5">

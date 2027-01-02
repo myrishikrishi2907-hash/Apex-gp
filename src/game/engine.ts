@@ -36,6 +36,7 @@ import {
   getCarById,
   getCombinedCarStats,
   getEngineById,
+  getMaxLapsForDifficulty,
   getPitBayLocalZ,
   getPrincipalById,
   getTyreById,
@@ -328,7 +329,7 @@ export class F1GameEngine {
           this.weather = parsed.weather;
         }
         if (typeof parsed.totalLaps === 'number' && Number.isFinite(parsed.totalLaps)) {
-          this.totalLaps = clampLaps(parsed.totalLaps);
+          this.totalLaps = clampLaps(parsed.totalLaps, getMaxLapsForDifficulty(this.difficulty));
         }
         if (parsed.trackMode === 'normal' || parsed.trackMode === 'custom') {
           this.trackMode = parsed.trackMode;
@@ -442,6 +443,7 @@ export class F1GameEngine {
       } else if (this.difficulty === 'max_playing' && !this.maxPlayingUnlocked) {
         this.difficulty = 'pro';
       }
+      this.totalLaps = clampLaps(this.totalLaps, getMaxLapsForDifficulty(this.difficulty));
     } catch {
       // Ignore storage access errors
     }
@@ -1081,6 +1083,7 @@ export class F1GameEngine {
       return;
     }
     this.difficulty = next;
+    this.totalLaps = clampLaps(this.totalLaps, getMaxLapsForDifficulty(this.difficulty));
     this.persistSettings();
     this.emitHud(true);
   }
@@ -1190,7 +1193,7 @@ export class F1GameEngine {
   }
 
   public setTotalLaps(laps: number): void {
-    this.totalLaps = clampLaps(laps);
+    this.totalLaps = clampLaps(laps, getMaxLapsForDifficulty(this.difficulty));
     this.persistSettings();
     this.emitHud(true);
   }
@@ -2327,16 +2330,27 @@ export class F1GameEngine {
         : r.baseSpeed * diffCfg.aiSpeedMultiplier;
 
       if (isMadMax) {
-        // Every rival is tuned faster than the player's car and surges hard to overtake
-        const madMinSpeed = playerMaxPossibleSpd * (1.14 + (9 - idx) * 0.018);
-        pacedBase = Math.max(pacedBase, madMinSpeed);
-        if (!isQuali && !r.finished && !this.inPit) {
-          if (deltaToPlayer > -0.015 && deltaToPlayer < 0.2) {
-            // Slingshot overtake surge whenever closing on or hunting down the player
-            pacedBase *= 1.16;
-          } else if (deltaToPlayer < -0.015 && deltaToPlayer > -0.08) {
-            // Hard acceleration defending the lead right in front of the player
-            pacedBase *= 1.08;
+        if (stats.engine.madMaxCapable) {
+          // With the Mad Max hyper-engine equipped, keep rivals fiercely fast but legitimately overtaked
+          if (!isQuali && !r.finished && !this.inPit) {
+            if (deltaToPlayer > -0.015 && deltaToPlayer < 0.16) {
+              pacedBase *= 1.07;
+            } else if (deltaToPlayer < -0.015 && deltaToPlayer > -0.065) {
+              pacedBase *= 1.03;
+            }
+          }
+        } else {
+          // Without the Mad Max engine, rivals stay faster than the player's car and surge hard to overtake
+          const madMinSpeed = playerMaxPossibleSpd * (1.14 + (9 - idx) * 0.018);
+          pacedBase = Math.max(pacedBase, madMinSpeed);
+          if (!isQuali && !r.finished && !this.inPit) {
+            if (deltaToPlayer > -0.015 && deltaToPlayer < 0.2) {
+              // Slingshot overtake surge whenever closing on or hunting down the player
+              pacedBase *= 1.16;
+            } else if (deltaToPlayer < -0.015 && deltaToPlayer > -0.08) {
+              // Hard acceleration defending the lead right in front of the player
+              pacedBase *= 1.08;
+            }
           }
         }
       }
